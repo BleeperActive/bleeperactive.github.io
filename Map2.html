@@ -540,6 +540,8 @@
             CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSTPqE_AH0J2pawMVjC7eJnkd7L6RhXlTSJ75EPSQyyrlH4lW3SsEGKtMDiiAzFAH3nEFZ-LfqG3lm3/pub?output=csv",
             HOUSEFRONT_CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vTCug3Ckya-3WVZ-PvVx9joPo_CGOdIBg2UZBx7FhCrgZhi2YFOtbbc3xtP9vS5esuf9S_iJVvJxOgD/pub?output=csv",
             GROUP_COLUMN: 'group',
+            // Dublin postcode areas (from Dublin_Areas.kml sent by Amanda, 8 Dec 2026)
+            AREAS_URL: 'Dublin_Areas.geojson',
             DEFAULT_CENTER: { lat: 53.3511296, lng: -6.28588239999999 },
             CLUSTER_CONFIG: {
                 gridSize: 100,
@@ -595,6 +597,8 @@
                     await this.loadHousefrontData();
                     this.setupEventListeners();
                     setupSearchListeners();
+                    // areas load last, so search, Esc and the ?id= link never wait for the 300 KB file
+                    await this.loadAreas();
                 } catch (error) {
                     console.error('Initialization error:', error);
                 }
@@ -740,6 +744,12 @@
                         this.updateMarkerVisibility();
                     })
                 );
+                filtersEl.appendChild(document.createElement('hr'));
+                filtersEl.appendChild(
+                    this.createToggle('Areas (hover to count)', true, '', (state) => {
+                        this.setAreasVisible(state);
+                    })
+                );
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -841,6 +851,128 @@
                         this.setupMarkerListeners(marker, lat, lng, d);
                         this.data.allMarkers.push(marker);
                     });
+            },
+            // ---------- Areas: hover a boundary to count the markers inside it ----------
+            areas: [],
+            areasVisible: true,
+            areaTooltip: null,
+            async loadAreas() {
+                try {
+                    const geojson = await (await fetch(AppConfig.AREAS_URL)).json();
+                    const features = this.map.data.addGeoJson(geojson);
+                    // Keep each area's rings for the point-in-polygon test
+                    this.areas = features.map(f => {
+                        const g = f.getGeometry();
+                        const polygons = g.getType() === 'MultiPolygon' ? g.getArray() : [g];
+                        // each polygon = [outer ring, ...holes], each ring = [[lng, lat], ...]
+                        const polys = polygons.map(p => p.getArray().map(r => r.getArray().map(ll => [ll.lng(), ll.lat()])));
+                        return { feature: f, name: f.getProperty('name'), polys };
+                    });
+                    this.applyAreaStyle();
+
+                    const tip = document.createElement('div');
+                    tip.id = 'area-tooltip';
+                    tip.style.cssText = 'position:fixed;z-index:2000;display:none;pointer-events:none;background:#fff;' +
+                        'border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;font:13px/1.45 Arial,sans-serif;' +
+                        'color:#333;min-width:150px;max-width:260px;';
+                    document.body.appendChild(tip);
+                    this.areaTooltip = tip;
+
+                    this.map.data.addListener('mouseover', (e) => {
+                        this.map.data.revertStyle();
+                        this.map.data.overrideStyle(e.feature, {
+                            strokeColor: '#00897b', strokeWeight: 3, fillColor: '#00897b', fillOpacity: 0.12
+                        });
+                        tip.innerHTML = this.areaTooltipHtml(e.feature);
+                        tip.style.display = 'block';
+                        this.moveAreaTooltip(e.domEvent);
+                    });
+                    this.map.data.addListener('mousemove', (e) => this.moveAreaTooltip(e.domEvent));
+                    this.map.data.addListener('mouseout', () => {
+                        this.map.data.revertStyle();
+                        tip.style.display = 'none';
+                    });
+                } catch (error) {
+                    console.error('Areas loading error:', error);
+                }
+            },
+            applyAreaStyle() {
+                this.map.data.setStyle({
+                    visible: this.areasVisible,
+                    clickable: true,
+                    fillColor: '#000000',
+                    fillOpacity: 0.03,
+                    strokeColor: '#1f2a30',
+                    strokeOpacity: 0.9,
+                    strokeWeight: 2.5,
+                    zIndex: 0
+                });
+            },
+            setAreasVisible(state) {
+                this.areasVisible = state;
+                this.map.data.revertStyle();
+                this.applyAreaStyle();
+                if (!state && this.areaTooltip) this.areaTooltip.style.display = 'none';
+            },
+            moveAreaTooltip(ev) {
+                if (!ev || !this.areaTooltip) return;
+                const tip = this.areaTooltip;
+                let x = ev.clientX + 16, y = ev.clientY + 16;
+                const w = tip.offsetWidth, h = tip.offsetHeight;
+                if (x + w > window.innerWidth - 8) x = ev.clientX - w - 16;
+                if (y + h > window.innerHeight - 8) y = ev.clientY - h - 16;
+                tip.style.left = x + 'px';
+                tip.style.top = y + 'px';
+            },
+            pointInRing(lng, lat, ring) {
+                let inside = false;
+                for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+                    if (((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+                }
+                return inside;
+            },
+            pointInArea(lng, lat, area) {
+                return area.polys.some(rings =>
+                    this.pointInRing(lng, lat, rings[0]) &&
+                    !rings.slice(1).some(hole => this.pointInRing(lng, lat, hole))
+                );
+            },
+            // Counts only what the filters currently show
+            countInArea(area) {
+                const byGroup = {};
+                let total = 0;
+                this.data.allMarkers.forEach(m => {
+                    if (this.data.groupStates[m.groupValue] !== true) return;
+                    const p = m.getPosition();
+                    if (!this.pointInArea(p.lng(), p.lat(), area)) return;
+                    byGroup[m.groupValue] = (byGroup[m.groupValue] || 0) + 1;
+                    total++;
+                });
+                let houses = 0;
+                this.data.housefrontMarkers.forEach(m => {
+                    if (!this.shouldShowHousefrontMarker(m)) return;
+                    const p = m.getPosition();
+                    if (this.pointInArea(p.lng(), p.lat(), area)) houses++;
+                });
+                return { byGroup, total, houses };
+            },
+            areaTooltipHtml(feature) {
+                const area = this.areas.find(a => a.feature === feature);
+                if (!area) return '';
+                const { byGroup, total, houses } = this.countInArea(area);
+                const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+                let html = `<div style="font-weight:bold;font-size:14px;margin-bottom:4px;">${esc(area.name)}</div>`;
+                const groups = Object.keys(byGroup).sort((a, b) =>
+                    ((filterGroupOptions[a] || {}).sortOrder || 999) - ((filterGroupOptions[b] || {}).sortOrder || 999));
+                if (!groups.length) html += '<div style="color:#777;">No markers</div>';
+                groups.forEach(g => {
+                    const color = filterGroupOptions[g] ? filterGroupOptions[g].color : '#4285f4';
+                    html += `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${color};margin-right:6px;"></span>${esc(g)}: <b>${byGroup[g]}</b></div>`;
+                });
+                if (houses) html += `<div><span style="color:#d00;margin-right:6px;">&#8962;</span>Housefront: <b>${houses}</b></div>`;
+                html += `<div style="border-top:1px solid #eee;margin-top:6px;padding-top:6px;">Total markers: <b>${total + houses}</b></div>`;
+                return html;
             },
             createHousefrontMarkers(data) {
                 this.data.housefrontMarkers = [];
