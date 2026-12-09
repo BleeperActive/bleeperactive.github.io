@@ -451,6 +451,174 @@
                 overflow-y: auto;
             }
         }
+
+        /* ---------- Directions panel ---------- */
+        #directions {
+            position: absolute;
+            top: 60px;
+            right: 60px;
+            width: 320px;
+            max-height: calc(100% - 90px);
+            display: flex;
+            flex-direction: column;
+            background: rgba(255, 255, 255, 0.97);
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+            z-index: 1000;
+        }
+
+        #directions-toggle {
+            border: none;
+            background: none;
+            padding: 12px 15px;
+            font-size: 16px;
+            font-weight: bold;
+            color: #333;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        #directions-body {
+            padding: 0 15px 15px;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        #directions.collapsed #directions-body {
+            display: none;
+        }
+
+        .dir-modes {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 10px;
+        }
+
+        .dir-modes button {
+            flex: 1;
+            padding: 6px 0;
+            border: 1px solid #d1d1d1;
+            border-radius: 5px;
+            background: #fff;
+            cursor: pointer;
+            font-size: 13px;
+        }
+
+        .dir-modes button.active {
+            background: #4285f4;
+            border-color: #4285f4;
+            color: #fff;
+        }
+
+        .dir-field {
+            position: relative;
+            margin-bottom: 8px;
+        }
+
+        .dir-field span {
+            position: absolute;
+            left: 9px;
+            top: 8px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            color: #fff;
+            font-size: 11px;
+            font-weight: bold;
+            line-height: 18px;
+            text-align: center;
+        }
+
+        .dir-field input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 8px 10px 8px 34px;
+            font-size: 14px;
+            border: 1px solid #d1d1d1;
+            border-radius: 5px;
+            outline: none;
+        }
+
+        .dir-field input:focus {
+            border-color: #4285f4;
+        }
+
+        .dir-suggestions {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 36px;
+            background: #fff;
+            border: 1px solid #ececec;
+            border-radius: 6px;
+            box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+            z-index: 2002;
+            display: none;
+        }
+
+        .dir-suggestions div {
+            padding: 8px 10px;
+            cursor: pointer;
+            font-size: 13px;
+            border-bottom: 1px solid #f3f3f3;
+        }
+
+        .dir-suggestions div:hover,
+        .dir-suggestions div.active {
+            background: #eef4ff;
+        }
+
+        .dir-actions {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            margin-bottom: 8px;
+        }
+
+        .dir-actions a {
+            color: #4285f4;
+            cursor: pointer;
+        }
+
+        #dir-summary {
+            font-size: 15px;
+            margin: 4px 0 8px;
+        }
+
+        #dir-steps {
+            overflow-y: auto;
+            min-height: 0;
+            border-top: 1px solid #eee;
+        }
+
+        #dir-steps div {
+            padding: 7px 0;
+            border-bottom: 1px solid #f3f3f3;
+            font-size: 13px;
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        #dir-steps div em {
+            color: #888;
+            font-style: normal;
+            white-space: nowrap;
+        }
+
+        @media (max-width: 700px) {
+            #directions {
+                top: auto;
+                bottom: 10px;
+                right: 10px;
+                left: 10px;
+                width: auto;
+                max-height: 50%;
+            }
+        }
     </style>
 </head>
 
@@ -462,6 +630,32 @@
             <input type="text" id="search-input" class="search-input" autocomplete="off"
                 placeholder="Search by Ref..." />
             <div id="search-dropdown" class="search-dropdown" style="display:none;"></div>
+        </div>
+    </div>
+    <div id="directions" class="collapsed">
+        <button id="directions-toggle">Directions &#9662;</button>
+        <div id="directions-body">
+            <div class="dir-modes">
+                <button data-mode="cycling" class="active">Bike</button>
+                <button data-mode="walking">Walk</button>
+                <button data-mode="driving-traffic">Car</button>
+            </div>
+            <div class="dir-field">
+                <span style="background:#2e7d32">A</span>
+                <input id="dir-from" type="text" autocomplete="off" placeholder="Start: type an address or click the map">
+                <div class="dir-suggestions"></div>
+            </div>
+            <div class="dir-field">
+                <span style="background:#c62828">B</span>
+                <input id="dir-to" type="text" autocomplete="off" placeholder="Destination">
+                <div class="dir-suggestions"></div>
+            </div>
+            <div class="dir-actions">
+                <a id="dir-swap">&#8645; Swap</a>
+                <a id="dir-clear">Clear</a>
+            </div>
+            <div id="dir-summary"></div>
+            <div id="dir-steps"></div>
         </div>
     </div>
     <div id="streetview-popup">
@@ -600,6 +794,7 @@
                     await this.loadHousefrontData();
                     this.setupEventListeners();
                     setupSearchListeners();
+                    Directions.init(this.map);
                 } catch (error) {
                     console.error('Initialization error:', error);
                 }
@@ -1268,6 +1463,223 @@
 
         window.initMap = initMap;
         window.hideStreetViewPopup = hideStreetViewPopup;
+    </script>
+    <script>
+        // ---------- Directions: Mapbox address search (Ireland only) and routes, drawn on the Google map ----------
+        const Directions = {
+            TOKEN: 'pk.eyJ1IjoicGF0cnlrLXdhc2lrIiwiYSI6ImNsenYybWswODAycXQyaXMybjE5djhvM2kifQ.79z21hharyuCVPDefwAimA', // Bleeper Mapbox token, same as Map1
+            map: null,
+            mode: 'cycling',
+            points: { from: null, to: null }, // { lng, lat, name }
+            markers: { from: null, to: null },
+            line: null,
+
+            init(map) {
+                this.map = map;
+                const panel = document.getElementById('directions');
+                document.getElementById('directions-toggle').onclick = () => panel.classList.toggle('collapsed');
+                panel.querySelectorAll('.dir-modes button').forEach(btn => {
+                    btn.onclick = () => {
+                        panel.querySelectorAll('.dir-modes button').forEach(b => b.classList.toggle('active', b === btn));
+                        this.mode = btn.dataset.mode;
+                        this.route();
+                    };
+                });
+                this.setupField('from');
+                this.setupField('to');
+                document.getElementById('dir-swap').onclick = () => {
+                    [this.points.from, this.points.to] = [this.points.to, this.points.from];
+                    this.refreshField('from');
+                    this.refreshField('to');
+                    this.route();
+                };
+                document.getElementById('dir-clear').onclick = () => {
+                    this.points = { from: null, to: null };
+                    this.refreshField('from');
+                    this.refreshField('to');
+                    this.route();
+                };
+                // While the panel is open, a click on the map sets the start, then the destination
+                map.addListener('click', (e) => {
+                    if (panel.classList.contains('collapsed')) return;
+                    const which = !this.points.from ? 'from' : !this.points.to ? 'to' : null;
+                    if (which) this.setPointFromMap(which, e.latLng.lng(), e.latLng.lat());
+                });
+            },
+
+            setupField(which) {
+                const input = document.getElementById('dir-' + which);
+                const box = input.parentElement.querySelector('.dir-suggestions');
+                let results = [], active = -1, timer = null;
+                const close = () => { box.style.display = 'none'; active = -1; };
+                const pick = async (r) => {
+                    input.value = r.name;
+                    close();
+                    const point = await this.retrieve(r);
+                    if (!point) return;
+                    this.points[which] = point;
+                    this.route();
+                };
+                input.addEventListener('input', () => {
+                    clearTimeout(timer);
+                    // the text changed, so the old place no longer applies
+                    if (this.points[which]) { this.points[which] = null; this.route(); }
+                    const text = input.value.trim();
+                    if (text.length < 3) return close();
+                    timer = setTimeout(async () => {
+                        results = await this.search(text);
+                        if (input.value.trim() !== text) return; // typed on meanwhile
+                        box.innerHTML = '';
+                        results.forEach((r, i) => {
+                            const row = document.createElement('div');
+                            row.textContent = r.name;
+                            row.onmousedown = (ev) => { ev.preventDefault(); pick(r); };
+                            box.appendChild(row);
+                        });
+                        box.style.display = results.length ? 'block' : 'none';
+                        active = -1;
+                    }, 250);
+                });
+                input.addEventListener('keydown', (e) => {
+                    const rows = box.querySelectorAll('div');
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        if (!rows.length) return;
+                        e.preventDefault();
+                        active = (active + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
+                        rows.forEach((row, i) => row.classList.toggle('active', i === active));
+                    } else if (e.key === 'Enter' && results.length && box.style.display === 'block') {
+                        pick(results[Math.max(active, 0)]);
+                    } else if (e.key === 'Escape') {
+                        close();
+                    }
+                });
+                input.addEventListener('blur', () => setTimeout(close, 150));
+            },
+
+            refreshField(which) {
+                document.getElementById('dir-' + which).value = this.points[which] ? this.points[which].name : '';
+            },
+
+            // Addresses and places (shops, stations, the airport...) in Ireland only, near the map centre first.
+            // Mapbox Search Box: "suggest" while typing, then "retrieve" the picked one for its coordinates.
+            session: null,
+            async search(text) {
+                if (!this.session) this.session = crypto.randomUUID();
+                const c = this.map.getCenter();
+                const url = 'https://api.mapbox.com/search/searchbox/v1/suggest?q=' + encodeURIComponent(text) +
+                    '&country=ie&limit=6&language=en&proximity=' + c.lng() + ',' + c.lat() +
+                    '&session_token=' + this.session + '&access_token=' + this.TOKEN;
+                try {
+                    const json = await (await fetch(url)).json();
+                    return (json.suggestions || []).map(s => {
+                        const where = s.full_address || s.place_formatted || '';
+                        return { id: s.mapbox_id, name: where && !where.startsWith(s.name) ? s.name + ', ' + where : (where || s.name) };
+                    });
+                } catch (err) {
+                    console.error('Directions search error:', err);
+                    return [];
+                }
+            },
+
+            async retrieve(r) {
+                const url = 'https://api.mapbox.com/search/searchbox/v1/retrieve/' + encodeURIComponent(r.id) +
+                    '?session_token=' + this.session + '&access_token=' + this.TOKEN;
+                this.session = null; // the next search starts a new session
+                try {
+                    const f = ((await (await fetch(url)).json()).features || [])[0];
+                    if (!f) return null;
+                    return { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: r.name };
+                } catch (err) {
+                    console.error('Directions retrieve error:', err);
+                    return null;
+                }
+            },
+
+            async setPointFromMap(which, lng, lat) {
+                this.points[which] = { lng, lat, name: lat.toFixed(5) + ', ' + lng.toFixed(5) };
+                this.refreshField(which);
+                this.route();
+                try {
+                    const url = 'https://api.mapbox.com/search/geocode/v6/reverse?longitude=' + lng + '&latitude=' + lat +
+                        '&limit=1&language=en&access_token=' + this.TOKEN;
+                    const f = ((await (await fetch(url)).json()).features || [])[0];
+                    if (f && this.points[which] && this.points[which].lng === lng) {
+                        this.points[which].name = f.properties.full_address || f.properties.name;
+                        this.refreshField(which);
+                    }
+                } catch (err) { /* keep the coordinates as the name */ }
+            },
+
+            setMarker(which) {
+                const p = this.points[which];
+                if (this.markers[which]) this.markers[which].setMap(null);
+                this.markers[which] = p ? new google.maps.Marker({
+                    map: this.map,
+                    position: { lat: p.lat, lng: p.lng },
+                    label: { text: which === 'from' ? 'A' : 'B', color: '#fff', fontWeight: 'bold' },
+                    zIndex: 3000
+                }) : null;
+            },
+
+            async route() {
+                this.setMarker('from');
+                this.setMarker('to');
+                if (this.line) { this.line.setMap(null); this.line = null; }
+                const summary = document.getElementById('dir-summary');
+                const steps = document.getElementById('dir-steps');
+                summary.textContent = '';
+                steps.innerHTML = '';
+                const { from, to } = this.points;
+                if (!from || !to) return;
+
+                summary.textContent = 'Finding a route...';
+                const request = from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat + ':' + this.mode;
+                this.lastRequest = request;
+                const url = 'https://api.mapbox.com/directions/v5/mapbox/' + this.mode + '/' +
+                    from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat +
+                    '?geometries=geojson&overview=full&steps=true&language=en&access_token=' + this.TOKEN;
+                let json;
+                try {
+                    json = await (await fetch(url)).json();
+                } catch (err) {
+                    json = { message: 'Network error' };
+                }
+                if (this.lastRequest !== request) return; // a newer route was asked for meanwhile
+                const r = json.routes && json.routes[0];
+                if (!r) {
+                    summary.textContent = 'No route found' + (json.message ? ': ' + json.message : '');
+                    return;
+                }
+
+                const path = r.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
+                this.line = new google.maps.Polyline({
+                    map: this.map, path, strokeColor: '#4285f4', strokeOpacity: 0.9, strokeWeight: 6, zIndex: 2500
+                });
+                const bounds = new google.maps.LatLngBounds();
+                path.forEach(p => bounds.extend(p));
+                this.map.fitBounds(bounds, 60);
+
+                summary.innerHTML = '<b>' + this.formatTime(r.duration) + '</b> &middot; ' + this.formatDistance(r.distance);
+                r.legs[0].steps.forEach(s => {
+                    const row = document.createElement('div');
+                    const text = document.createElement('span');
+                    text.textContent = s.maneuver.instruction;
+                    const dist = document.createElement('em');
+                    dist.textContent = s.distance ? this.formatDistance(s.distance) : '';
+                    row.append(text, dist);
+                    steps.appendChild(row);
+                });
+            },
+
+            formatDistance(m) {
+                return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
+            },
+
+            formatTime(s) {
+                const min = Math.round(s / 60);
+                return min >= 60 ? Math.floor(min / 60) + ' h ' + (min % 60) + ' min' : Math.max(min, 1) + ' min';
+            }
+        };
     </script>
     <script async defer
         src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBXlA2qmRG_KqEYxrnTPLZa6-muOutFDRo&callback=initMap&libraries=streetView&loading=async">
