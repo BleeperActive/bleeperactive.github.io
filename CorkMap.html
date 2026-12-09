@@ -452,7 +452,6 @@
             }
         }
 
-        /* ---------- Directions panel ---------- */
         #directions {
             position: absolute;
             top: 60px;
@@ -698,7 +697,6 @@
             "Install unsuccessful": { color: "#000000", sortOrder: 4.5 },
             "Installed": { color: "#008000", sortOrder: 5 },
             "Bleeper Locations Planning": { color: "#fcec03", sortOrder: 6 },
-            // Cork groups
             "Existing": { color: "#008000", sortOrder: 7 },
             "Expansion": { color: "#0000ff", sortOrder: 8 },
             // "MM feedback provided": { color: "#0000FF", sortOrder: 2 },
@@ -734,14 +732,13 @@
         }
 
         const AppConfig = {
-            // Cork sheet
             CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSaMNtUXxIZZxqyOs3QbsOKnjgM16utBgAPemCTd8nnZl8VkOOWWjPFgov4bNSCpEQbBW7tZLRIko2O/pub?gid=1487549371&single=true&output=csv",
-            // No housefront sheet for Cork: the housefront layer and its filters are off
             HOUSEFRONT_CSV_URL: null,
             GROUP_COLUMN: 'group',
-            DEFAULT_CENTER: { lat: 51.8985, lng: -8.4756 }, // Cork; the view is fitted to the data once it loads
+            AREAS_URL: 'Cork_Areas.geojson',
+            DEFAULT_CENTER: { lat: 51.8985, lng: -8.4756 },
             CLUSTER_CONFIG: {
-                gridSize: 100,
+                gridSize: 60,
                 maxZoom: 15
             }
         };
@@ -766,10 +763,10 @@
             getMarkerConfig() {
                 return {
                     path: google.maps.SymbolPath.CIRCLE,
-                    scale: 12,
+                    scale: 6,
                     fillColor: '#4285f4',
                     fillOpacity: 1,
-                    strokeWeight: 2,
+                    strokeWeight: 1,
                     strokeColor: 'white'
                 };
             },
@@ -795,6 +792,7 @@
                     this.setupEventListeners();
                     setupSearchListeners();
                     Directions.init(this.map);
+                    await this.loadAreas();
                 } catch (error) {
                     console.error('Initialization error:', error);
                 }
@@ -837,7 +835,6 @@
             async loadData() {
                 try {
                     const data = await d3.csv(AppConfig.CSV_URL);
-                    // The Cork sheet names two columns differently from the Map2 sheet
                     data.forEach(d => {
                         if (!d.coordinates && d.Coordinates) d.coordinates = d.Coordinates;
                         if (!d['street name'] && d.Name) d['street name'] = d.Name;
@@ -951,6 +948,12 @@
                         this.updateMarkerVisibility();
                     })
                 );
+                filtersEl.appendChild(document.createElement('hr'));
+                filtersEl.appendChild(
+                    this.createToggle('Areas (hover to count)', true, '', (state) => {
+                        this.setAreasVisible(state);
+                    })
+                );
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -1062,6 +1065,125 @@
                     if (this.map.getZoom() > 17) this.map.setZoom(17);
                 });
             },
+            areas: [],
+            areasVisible: true,
+            areaTooltip: null,
+            async loadAreas() {
+                try {
+                    const geojson = await (await fetch(AppConfig.AREAS_URL)).json();
+                    const features = this.map.data.addGeoJson(geojson);
+                    this.areas = features.map(f => {
+                        const g = f.getGeometry();
+                        const polygons = g.getType() === 'MultiPolygon' ? g.getArray() : [g];
+                        const polys = polygons.map(p => p.getArray().map(r => r.getArray().map(ll => [ll.lng(), ll.lat()])));
+                        return { feature: f, name: f.getProperty('name'), polys };
+                    });
+                    this.applyAreaStyle();
+
+                    const tip = document.createElement('div');
+                    tip.id = 'area-tooltip';
+                    tip.style.cssText = 'position:fixed;z-index:2000;display:none;pointer-events:none;background:#fff;' +
+                        'border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;font:13px/1.45 Arial,sans-serif;' +
+                        'color:#333;min-width:150px;max-width:260px;';
+                    document.body.appendChild(tip);
+                    this.areaTooltip = tip;
+
+                    this.map.data.addListener('mouseover', (e) => {
+                        this.map.data.revertStyle();
+                        this.map.data.overrideStyle(e.feature, {
+                            strokeColor: '#00897b', strokeWeight: 3, fillColor: '#00897b', fillOpacity: 0.12
+                        });
+                        tip.innerHTML = this.areaTooltipHtml(e.feature);
+                        tip.style.display = 'block';
+                        this.moveAreaTooltip(e.domEvent);
+                    });
+                    this.map.data.addListener('mousemove', (e) => this.moveAreaTooltip(e.domEvent));
+                    this.map.data.addListener('click', (e) => google.maps.event.trigger(this.map, 'click', e));
+                    this.map.data.addListener('mouseout', () => {
+                        this.map.data.revertStyle();
+                        tip.style.display = 'none';
+                    });
+                } catch (error) {
+                    console.error('Areas loading error:', error);
+                }
+            },
+            applyAreaStyle() {
+                this.map.data.setStyle({
+                    visible: this.areasVisible,
+                    clickable: true,
+                    fillColor: '#000000',
+                    fillOpacity: 0.03,
+                    strokeColor: '#1f2a30',
+                    strokeOpacity: 0.9,
+                    strokeWeight: 2.5,
+                    zIndex: 0
+                });
+            },
+            setAreasVisible(state) {
+                this.areasVisible = state;
+                this.map.data.revertStyle();
+                this.applyAreaStyle();
+                if (!state && this.areaTooltip) this.areaTooltip.style.display = 'none';
+            },
+            moveAreaTooltip(ev) {
+                if (!ev || !this.areaTooltip) return;
+                const tip = this.areaTooltip;
+                let x = ev.clientX + 16, y = ev.clientY + 16;
+                const w = tip.offsetWidth, h = tip.offsetHeight;
+                if (x + w > window.innerWidth - 8) x = ev.clientX - w - 16;
+                if (y + h > window.innerHeight - 8) y = ev.clientY - h - 16;
+                tip.style.left = x + 'px';
+                tip.style.top = y + 'px';
+            },
+            pointInRing(lng, lat, ring) {
+                let inside = false;
+                for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+                    if (((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+                }
+                return inside;
+            },
+            pointInArea(lng, lat, area) {
+                return area.polys.some(rings =>
+                    this.pointInRing(lng, lat, rings[0]) &&
+                    !rings.slice(1).some(hole => this.pointInRing(lng, lat, hole))
+                );
+            },
+            countInArea(area) {
+                const byGroup = {};
+                let total = 0;
+                this.data.allMarkers.forEach(m => {
+                    if (this.data.groupStates[m.groupValue] !== true) return;
+                    const p = m.getPosition();
+                    if (!this.pointInArea(p.lng(), p.lat(), area)) return;
+                    byGroup[m.groupValue] = (byGroup[m.groupValue] || 0) + 1;
+                    total++;
+                });
+                let houses = 0;
+                this.data.housefrontMarkers.forEach(m => {
+                    if (!this.shouldShowHousefrontMarker(m)) return;
+                    const p = m.getPosition();
+                    if (this.pointInArea(p.lng(), p.lat(), area)) houses++;
+                });
+                return { byGroup, total, houses };
+            },
+            areaTooltipHtml(feature) {
+                const area = this.areas.find(a => a.feature === feature);
+                if (!area) return '';
+                const { byGroup, total, houses } = this.countInArea(area);
+                const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+                let html = `<div style="font-weight:bold;font-size:14px;margin-bottom:4px;">${esc(area.name)}</div>`;
+                const groups = Object.keys(byGroup).sort((a, b) =>
+                    ((filterGroupOptions[a] || {}).sortOrder || 999) - ((filterGroupOptions[b] || {}).sortOrder || 999));
+                if (!groups.length) html += '<div style="color:#777;">No markers</div>';
+                groups.forEach(g => {
+                    const color = filterGroupOptions[g] ? filterGroupOptions[g].color : '#4285f4';
+                    html += `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${color};margin-right:6px;"></span>${esc(g)}: <b>${byGroup[g]}</b></div>`;
+                });
+                if (houses) html += `<div><span style="color:#d00;margin-right:6px;">&#8962;</span>Housefront: <b>${houses}</b></div>`;
+                html += `<div style="border-top:1px solid #eee;margin-top:6px;padding-top:6px;">Total markers: <b>${total + houses}</b></div>`;
+                return html;
+            },
             createHousefrontMarkers(data) {
                 this.data.housefrontMarkers = [];
                 data
@@ -1113,6 +1235,41 @@
                 content += '</div>';
                 return content;
             },
+            ringClusterMarker({ count, position, markers }) {
+                const byGroup = {};
+                markers.forEach(m => { byGroup[m.groupValue] = (byGroup[m.groupValue] || 0) + 1; });
+                const groups = Object.keys(byGroup).sort((a, b) =>
+                    ((filterGroupOptions[a] || {}).sortOrder || 999) - ((filterGroupOptions[b] || {}).sortOrder || 999));
+                const size = count >= 100 ? 52 : count >= 10 ? 44 : 36;
+                const r = size / 2, ringR = r - 4;
+                let angle = 0, arcs = '';
+                groups.forEach(g => {
+                    const color = filterGroupOptions[g] ? filterGroupOptions[g].color : '#4285f4';
+                    const share = byGroup[g] / count;
+                    if (share === 1) {
+                        arcs += `<circle cx="${r}" cy="${r}" r="${ringR}" fill="none" stroke="${color}" stroke-width="6"/>`;
+                    } else {
+                        const a1 = angle + share * 2 * Math.PI;
+                        const x0 = r + ringR * Math.sin(angle), y0 = r - ringR * Math.cos(angle);
+                        const x1 = r + ringR * Math.sin(a1), y1 = r - ringR * Math.cos(a1);
+                        arcs += `<path d="M ${x0} ${y0} A ${ringR} ${ringR} 0 ${share > 0.5 ? 1 : 0} 1 ${x1} ${y1}" fill="none" stroke="${color}" stroke-width="6"/>`;
+                        angle = a1;
+                    }
+                });
+                const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">` +
+                    `<circle cx="${r}" cy="${r}" r="${r - 1}" fill="white" stroke="rgba(0,0,0,0.25)" stroke-width="1"/>${arcs}` +
+                    `<text x="${r}" y="${r}" dominant-baseline="central" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="13" fill="#222">${count}</text></svg>`;
+                return new google.maps.Marker({
+                    position,
+                    icon: {
+                        url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
+                        scaledSize: new google.maps.Size(size, size),
+                        anchor: new google.maps.Point(r, r)
+                    },
+                    title: groups.map(g => `${g}: ${byGroup[g]} (${Math.round(byGroup[g] / count * 100)}%)`).join('\n'),
+                    zIndex: 1000 + count
+                });
+            },
             handleToggle(state, name) {
                 this.data.groupStates[name] = state;
                 this.updateMarkerVisibility();
@@ -1136,6 +1293,7 @@
                             map: this.map,
                             markers: filteredMarkers,
                             algorithm: new markerClusterer.GridAlgorithm(AppConfig.CLUSTER_CONFIG),
+                            renderer: { render: (cluster) => this.ringClusterMarker(cluster) },
                         });
 
                         // IMPORTANT: Remove highlighted marker from clusterer to avoid conflicts
@@ -1465,12 +1623,11 @@
         window.hideStreetViewPopup = hideStreetViewPopup;
     </script>
     <script>
-        // ---------- Directions: Mapbox address search (Ireland only) and routes, drawn on the Google map ----------
         const Directions = {
-            TOKEN: 'pk.eyJ1IjoicGF0cnlrLXdhc2lrIiwiYSI6ImNsenYybWswODAycXQyaXMybjE5djhvM2kifQ.79z21hharyuCVPDefwAimA', // Bleeper Mapbox token, same as Map1
+            TOKEN: 'pk.eyJ1IjoicGF0cnlrLXdhc2lrIiwiYSI6ImNsenYybWswODAycXQyaXMybjE5djhvM2kifQ.79z21hharyuCVPDefwAimA',
             map: null,
             mode: 'cycling',
-            points: { from: null, to: null }, // { lng, lat, name }
+            points: { from: null, to: null },
             markers: { from: null, to: null },
             line: null,
 
@@ -1499,7 +1656,6 @@
                     this.refreshField('to');
                     this.route();
                 };
-                // While the panel is open, a click on the map sets the start, then the destination
                 map.addListener('click', (e) => {
                     if (panel.classList.contains('collapsed')) return;
                     const which = !this.points.from ? 'from' : !this.points.to ? 'to' : null;
@@ -1522,13 +1678,12 @@
                 };
                 input.addEventListener('input', () => {
                     clearTimeout(timer);
-                    // the text changed, so the old place no longer applies
                     if (this.points[which]) { this.points[which] = null; this.route(); }
                     const text = input.value.trim();
                     if (text.length < 3) return close();
                     timer = setTimeout(async () => {
                         results = await this.search(text);
-                        if (input.value.trim() !== text) return; // typed on meanwhile
+                        if (input.value.trim() !== text) return;
                         box.innerHTML = '';
                         results.forEach((r, i) => {
                             const row = document.createElement('div');
@@ -1560,8 +1715,6 @@
                 document.getElementById('dir-' + which).value = this.points[which] ? this.points[which].name : '';
             },
 
-            // Addresses and places (shops, stations, the airport...) in Ireland only, near the map centre first.
-            // Mapbox Search Box: "suggest" while typing, then "retrieve" the picked one for its coordinates.
             session: null,
             async search(text) {
                 if (!this.session) this.session = crypto.randomUUID();
@@ -1584,7 +1737,7 @@
             async retrieve(r) {
                 const url = 'https://api.mapbox.com/search/searchbox/v1/retrieve/' + encodeURIComponent(r.id) +
                     '?session_token=' + this.session + '&access_token=' + this.TOKEN;
-                this.session = null; // the next search starts a new session
+                this.session = null;
                 try {
                     const f = ((await (await fetch(url)).json()).features || [])[0];
                     if (!f) return null;
@@ -1607,7 +1760,7 @@
                         this.points[which].name = f.properties.full_address || f.properties.name;
                         this.refreshField(which);
                     }
-                } catch (err) { /* keep the coordinates as the name */ }
+                } catch (err) { }
             },
 
             setMarker(which) {
@@ -1644,7 +1797,7 @@
                 } catch (err) {
                     json = { message: 'Network error' };
                 }
-                if (this.lastRequest !== request) return; // a newer route was asked for meanwhile
+                if (this.lastRequest !== request) return;
                 const r = json.routes && json.routes[0];
                 if (!r) {
                     summary.textContent = 'No route found' + (json.message ? ': ' + json.message : '');
