@@ -736,6 +736,7 @@
             HOUSEFRONT_CSV_URL: null,
             GROUP_COLUMN: 'group',
             AREAS_URL: 'Cork_Areas.geojson',
+            EXPANDED_AREA_URL: 'Cork_Expanded_Area.geojson',
             DEFAULT_CENTER: { lat: 51.8985, lng: -8.4756 },
             CLUSTER_CONFIG: {
                 gridSize: 60,
@@ -950,10 +951,15 @@
                 );
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(
-                    this.createToggle('Areas (hover to count)', true, '', (state) => {
-                        this.setAreasVisible(state);
-                    })
+                    this.createToggle('Areas (hover to count)', true, '', (state) => this.setAreaSet('lea', state))
                 );
+                filtersEl.appendChild(
+                    this.createToggle('Expanded Area (hover to count)', false, '', (state) => this.setAreaSet('expanded', state))
+                );
+                this.areaToggles = {
+                    lea: filtersEl.lastChild.previousSibling.querySelector('input'),
+                    expanded: filtersEl.lastChild.querySelector('input')
+                };
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -1066,12 +1072,20 @@
                 });
             },
             areas: [],
-            areasVisible: true,
+            areaSet: 'lea',
+            areaToggles: {},
             areaTooltip: null,
             async loadAreas() {
                 try {
-                    const geojson = await (await fetch(AppConfig.AREAS_URL)).json();
-                    const features = this.map.data.addGeoJson(geojson);
+                    const sets = { lea: AppConfig.AREAS_URL, expanded: AppConfig.EXPANDED_AREA_URL };
+                    const features = [];
+                    for (const [set, url] of Object.entries(sets)) {
+                        const geojson = await (await fetch(url)).json();
+                        this.map.data.addGeoJson(geojson).forEach(f => {
+                            f.setProperty('set', set);
+                            features.push(f);
+                        });
+                    }
                     this.areas = features.map(f => {
                         const g = f.getGeometry();
                         const polygons = g.getType() === 'MultiPolygon' ? g.getArray() : [g];
@@ -1108,8 +1122,8 @@
                 }
             },
             applyAreaStyle() {
-                this.map.data.setStyle({
-                    visible: this.areasVisible,
+                this.map.data.setStyle(f => ({
+                    visible: f.getProperty('set') === this.areaSet,
                     clickable: true,
                     fillColor: '#000000',
                     fillOpacity: 0.03,
@@ -1117,13 +1131,16 @@
                     strokeOpacity: 0.9,
                     strokeWeight: 2.5,
                     zIndex: 0
-                });
+                }));
             },
-            setAreasVisible(state) {
-                this.areasVisible = state;
+            setAreaSet(set, state) {
+                this.areaSet = state ? set : null;
+                Object.entries(this.areaToggles).forEach(([name, input]) => {
+                    if (name !== set && state) input.checked = false;
+                });
                 this.map.data.revertStyle();
                 this.applyAreaStyle();
-                if (!state && this.areaTooltip) this.areaTooltip.style.display = 'none';
+                if (this.areaTooltip) this.areaTooltip.style.display = 'none';
             },
             moveAreaTooltip(ev) {
                 if (!ev || !this.areaTooltip) return;
