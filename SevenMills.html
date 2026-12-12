@@ -338,6 +338,43 @@
             height: 100%;
         }
 
+        #popup-photo {
+            display: none;
+            width: 100%;
+            height: 100%;
+            background: #222;
+        }
+
+        #popup-photo img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        #popup-tabs {
+            display: none;
+            flex-shrink: 0;
+            border-bottom: 1px solid #dee2e6;
+        }
+
+        #popup-tabs button {
+            flex: 1;
+            padding: 8px;
+            border: none;
+            border-bottom: 3px solid transparent;
+            background: white;
+            color: #495057;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        #popup-tabs button.active {
+            border-bottom-color: #4285f4;
+            color: #4285f4;
+            font-weight: bold;
+        }
+
         #info-section {
             background: #f8f9fa;
             padding: 10px;
@@ -685,7 +722,12 @@
                 <h3 id="popup-title">Street View</h3>
                 <button id="close-button" onclick="hideStreetViewPopup()">&times;</button>
             </div>
+            <div id="popup-tabs">
+                <button id="tab-photo" type="button">Photo</button>
+                <button id="tab-streetview" type="button">Street View</button>
+            </div>
             <div id="streetview-container">
+                <a id="popup-photo" target="_blank" rel="noopener" title="Open full size photo"></a>
                 <div id="popup-streetview"></div>
             </div>
             <div id="info-section">
@@ -723,6 +765,7 @@
             "Expansion": { color: "#0000ff", sortOrder: 8 },
             "Station": { color: "#e65100", sortOrder: 9 },
             "Stands": { color: "#008000", sortOrder: 10 },
+            "Pause Stands": { color: "#000000", sortOrder: 11 },
             // "MM feedback provided": { color: "#0000FF", sortOrder: 2 },
             // "Awaiting PE review": { color: "#000000", sortOrder: 3 },
         };
@@ -1407,11 +1450,63 @@
                 }
             },
             showStreetView(lat, lng, data) {
-                const position = { lat, lng };
                 document.getElementById('popup-title').textContent =
                     data.name || `Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
                 this.updateInfoFields(data);
                 document.getElementById('streetview-popup').style.display = 'block';
+
+                const photoUrl = this.getPhotoUrl(data.Picture);
+                const photo = document.getElementById('popup-photo');
+                photo.innerHTML = '';
+                document.getElementById('popup-tabs').style.display = photoUrl ? 'flex' : 'none';
+                if (!photoUrl) {
+                    this.showPopupTab('streetview');
+                    this.loadStreetView(lat, lng);
+                    return;
+                }
+
+                // Street View is loaded only when its tab is opened
+                let streetViewLoaded = false;
+                const openStreetView = () => {
+                    this.showPopupTab('streetview');
+                    if (!streetViewLoaded) {
+                        streetViewLoaded = true;
+                        this.loadStreetView(lat, lng);
+                    }
+                };
+                document.getElementById('popup-streetview').innerHTML = '';
+                document.getElementById('tab-photo').onclick = () => this.showPopupTab('photo');
+                document.getElementById('tab-streetview').onclick = openStreetView;
+
+                const img = document.createElement('img');
+                img.alt = data.name || 'Location photo';
+                img.onerror = () => {
+                    // Ignore a late error from a popup that was closed or changed
+                    if (!img.isConnected) return;
+                    document.getElementById('popup-tabs').style.display = 'none';
+                    openStreetView();
+                };
+                photo.href = data.Picture.trim();
+                photo.appendChild(img);
+                img.src = photoUrl;
+                this.showPopupTab('photo');
+            },
+            // Turns a Google Drive share link into an image link; other https links are used as they are
+            getPhotoUrl(link) {
+                const url = (link || '').trim();
+                if (!/^https?:\/\//i.test(url)) return null;
+                const drive = url.match(/drive\.google\.com\/.*?(?:\/d\/|[?&]id=)([\w-]+)/);
+                return drive ? `https://drive.google.com/thumbnail?id=${drive[1]}&sz=w1200` : url;
+            },
+            showPopupTab(tab) {
+                const isPhoto = tab === 'photo';
+                document.getElementById('popup-photo').style.display = isPhoto ? 'block' : 'none';
+                document.getElementById('popup-streetview').style.display = isPhoto ? 'none' : 'block';
+                document.getElementById('tab-photo').classList.toggle('active', isPhoto);
+                document.getElementById('tab-streetview').classList.toggle('active', !isPhoto);
+            },
+            loadStreetView(lat, lng) {
+                const position = { lat, lng };
                 const container = document.getElementById('popup-streetview');
                 container.innerHTML = '<div class="loading">Loading Street View...</div>';
                 this.streetViewService.getPanorama({
@@ -1472,6 +1567,7 @@
             hideStreetView() {
                 document.getElementById('streetview-popup').style.display = 'none';
                 document.getElementById('popup-streetview').innerHTML = '';
+                document.getElementById('popup-photo').innerHTML = '';
             }
         };
 
