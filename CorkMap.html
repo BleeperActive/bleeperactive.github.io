@@ -759,6 +759,7 @@
             GROUP_COLUMN: 'group',
             AREAS_URL: 'Cork_Areas.geojson',
             EXPANDED_AREA_URL: 'Cork_Expanded_Area.geojson',
+            BUS_STOPS_URL: 'Bus_Stops.csv',
             DEFAULT_CENTER: { lat: 51.8985, lng: -8.4756 },
             CLUSTER_CONFIG: {
                 gridSize: 60,
@@ -816,6 +817,7 @@
                     setupSearchListeners();
                     Directions.init(this.map);
                     await this.loadAreas();
+                    await this.loadBusStops();
                 } catch (error) {
                     console.error('Initialization error:', error);
                 }
@@ -982,6 +984,10 @@
                     lea: filtersEl.lastChild.previousSibling.querySelector('input'),
                     expanded: filtersEl.lastChild.querySelector('input')
                 };
+                filtersEl.appendChild(document.createElement('hr'));
+                filtersEl.appendChild(
+                    this.createToggle('Bus Stops', true, '#263238', (state) => this.setBusStopsVisible(state))
+                );
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -1143,6 +1149,66 @@
                     console.error('Areas loading error:', error);
                 }
             },
+            async loadBusStops() {
+                try {
+                    const layer = new google.maps.Data();
+                    const rows = await d3.csv(AppConfig.BUS_STOPS_URL);
+                    const areas = this.areas || [];
+                    const inSet = (lng, lat, set) => areas.some(a =>
+                        a.feature.getProperty('set') === set && this.pointInArea(lng, lat, a));
+                    rows.forEach(r => {
+                        const lat = parseFloat(r.stop_lat), lng = parseFloat(r.stop_lon);
+                        if (isNaN(lat) || isNaN(lng)) return;
+                        const lea = inSet(lng, lat, 'lea'), expanded = inSet(lng, lat, 'expanded');
+                        if (!lea && !expanded) return; // only stops inside the area contours
+                        layer.add({
+                            geometry: new google.maps.Data.Point({ lat, lng }),
+                            properties: { name: r.stop_name, code: r.stop_code, lea, expanded }
+                        });
+                    });
+                    this.busStops = { layer };
+                    this.applyBusStopStyle();
+                    const info = new google.maps.InfoWindow();
+                    this.busStops.info = info;
+                    layer.addListener('click', (e) => {
+                        const div = document.createElement('div');
+                        div.style.font = '13px/1.45 Arial,sans-serif';
+                        const b = document.createElement('b');
+                        b.textContent = e.feature.getProperty('name');
+                        div.append('Bus stop: ', b);
+                        const code = e.feature.getProperty('code');
+                        if (code) div.append(document.createElement('br'), 'Stop number: ' + code);
+                        info.setContent(div);
+                        info.setPosition(e.latLng);
+                        info.open(this.map);
+                    });
+                    this.setBusStopsVisible(this.busStopsVisible !== false);
+                } catch (error) {
+                    console.error('Bus stops loading error:', error);
+                }
+            },
+            applyBusStopStyle() {
+                if (!this.busStops) return;
+                // follow the area contours that are switched on; none on = stops in any contour
+                this.busStops.layer.setStyle(f => ({
+                    visible: !this.areaSet || !!f.getProperty(this.areaSet),
+                    icon: {
+                        path: 'M -3 -3 L 3 -3 L 3 3 L -3 3 Z',
+                        scale: 1,
+                        fillColor: '#263238',
+                        fillOpacity: 0.9,
+                        strokeColor: '#ffffff',
+                        strokeWeight: 1
+                    },
+                    zIndex: 1
+                }));
+            },
+            setBusStopsVisible(state) {
+                this.busStopsVisible = state;
+                if (!this.busStops) return;
+                this.busStops.layer.setMap(state ? this.map : null);
+                if (!state) this.busStops.info.close();
+            },
             applyAreaStyle() {
                 this.map.data.setStyle(f => ({
                     visible: f.getProperty('set') === this.areaSet,
@@ -1162,6 +1228,8 @@
                 });
                 this.map.data.revertStyle();
                 this.applyAreaStyle();
+                this.applyBusStopStyle();
+                if (this.busStops) this.busStops.info.close();
                 if (this.areaTooltip) this.areaTooltip.style.display = 'none';
             },
             moveAreaTooltip(ev) {
