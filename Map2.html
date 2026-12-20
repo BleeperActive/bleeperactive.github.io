@@ -541,7 +541,12 @@
             HOUSEFRONT_CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vTCug3Ckya-3WVZ-PvVx9joPo_CGOdIBg2UZBx7FhCrgZhi2YFOtbbc3xtP9vS5esuf9S_iJVvJxOgD/pub?output=csv",
             GROUP_COLUMN: 'group',
             // Dublin postcode areas (from Dublin_Areas.kml sent by Amanda, 8 Dec 2026)
-            AREAS_URL: 'Dublin_Areas.geojson',
+            POSTCODES_URL: 'Dublin_Areas.geojson',
+            // 162 Dublin City electoral divisions (Amanda's electoral-divisions.csv, 15 Dec 2026).
+            // Boundaries: Dublin City Council open data, CC BY 4.0
+            ELECTORAL_URL: 'Dublin_Electoral_Areas.geojson',
+            // 11 Dublin City Local Electoral Areas (Amanda's LEAs DCC CSV, 20 Dec 2026)
+            LEAS_URL: 'Dublin_LEAs.geojson',
             DEFAULT_CENTER: { lat: 53.3511296, lng: -6.28588239999999 },
             CLUSTER_CONFIG: {
                 gridSize: 100,
@@ -746,10 +751,25 @@
                 );
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(
-                    this.createToggle('Areas (hover to count)', true, '', (state) => {
-                        this.setAreasVisible(state);
+                    this.createToggle('Electoral Areas', this.areaLayers.electoral.visible, '', (state) => {
+                        this.setAreasVisible('electoral', state);
                     })
                 );
+                filtersEl.appendChild(
+                    this.createToggle('Local Electoral Areas', this.areaLayers.leas.visible, '', (state) => {
+                        this.setAreasVisible('leas', state);
+                    })
+                );
+                filtersEl.appendChild(
+                    this.createToggle('Postcodes', this.areaLayers.postcodes.visible, '', (state) => {
+                        this.setAreasVisible('postcodes', state);
+                    })
+                );
+                const areasNote = document.createElement('div');
+                areasNote.style.cssText = 'font-size:11px;color:#888;padding:2px 8px;max-width:200px;line-height:1.35;';
+                areasNote.innerHTML = 'Hover an area to count markers.<br>Electoral boundaries: <a href="https://data.gov.ie/dataset/electoral-divisions-dcc" target="_blank" rel="noopener" style="color:#888;">Dublin City Council</a>, ' +
+                    '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#888;">CC BY 4.0</a>';
+                filtersEl.appendChild(areasNote);
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -853,66 +873,87 @@
                     });
             },
             // ---------- Areas: hover a boundary to count the markers inside it ----------
-            areas: [],
-            areasVisible: true,
+            // Independent layers; when several are on, the smallest areas are on top and get the hover
+            areaLayers: {
+                postcodes: { url: AppConfig.POSTCODES_URL, visible: false, strokeWeight: 2.5, zIndex: 0, layer: null, areas: [] },
+                leas: { url: AppConfig.LEAS_URL, visible: false, strokeWeight: 3.5, zIndex: 1, layer: null, areas: [] },
+                electoral: { url: AppConfig.ELECTORAL_URL, visible: true, strokeWeight: 1.5, zIndex: 2, layer: null, areas: [] }
+            },
             areaTooltip: null,
+            hoveredLayer: null,
             async loadAreas() {
+                const tip = document.createElement('div');
+                tip.id = 'area-tooltip';
+                tip.style.cssText = 'position:fixed;z-index:2000;display:none;pointer-events:none;background:#fff;' +
+                    'border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;font:13px/1.45 Arial,sans-serif;' +
+                    'color:#333;min-width:150px;max-width:260px;';
+                document.body.appendChild(tip);
+                this.areaTooltip = tip;
+                await Promise.all(Object.values(this.areaLayers).map(cfg => this.loadAreaLayer(cfg)));
+            },
+            async loadAreaLayer(cfg) {
                 try {
-                    const geojson = await (await fetch(AppConfig.AREAS_URL)).json();
-                    const features = this.map.data.addGeoJson(geojson);
+                    const response = await fetch(cfg.url);
+                    if (!response.ok) throw new Error(`${cfg.url}: HTTP ${response.status}`);
+                    const geojson = await response.json();
+                    const layer = new google.maps.Data();
+                    const features = layer.addGeoJson(geojson);
                     // Keep each area's rings for the point-in-polygon test
-                    this.areas = features.map(f => {
+                    cfg.areas = features.map(f => {
                         const g = f.getGeometry();
                         const polygons = g.getType() === 'MultiPolygon' ? g.getArray() : [g];
                         // each polygon = [outer ring, ...holes], each ring = [[lng, lat], ...]
                         const polys = polygons.map(p => p.getArray().map(r => r.getArray().map(ll => [ll.lng(), ll.lat()])));
                         return { feature: f, name: f.getProperty('name'), polys };
                     });
-                    this.applyAreaStyle();
+                    cfg.layer = layer;
+                    this.applyAreaStyle(cfg);
+                    layer.setMap(this.map);
 
-                    const tip = document.createElement('div');
-                    tip.id = 'area-tooltip';
-                    tip.style.cssText = 'position:fixed;z-index:2000;display:none;pointer-events:none;background:#fff;' +
-                        'border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:10px 12px;font:13px/1.45 Arial,sans-serif;' +
-                        'color:#333;min-width:150px;max-width:260px;';
-                    document.body.appendChild(tip);
-                    this.areaTooltip = tip;
-
-                    this.map.data.addListener('mouseover', (e) => {
-                        this.map.data.revertStyle();
-                        this.map.data.overrideStyle(e.feature, {
+                    layer.addListener('mouseover', (e) => {
+                        layer.revertStyle();
+                        layer.overrideStyle(e.feature, {
                             strokeColor: '#00897b', strokeWeight: 3, fillColor: '#00897b', fillOpacity: 0.12
                         });
-                        tip.innerHTML = this.areaTooltipHtml(e.feature);
-                        tip.style.display = 'block';
+                        this.hoveredLayer = cfg;
+                        this.areaTooltip.innerHTML = this.areaTooltipHtml(cfg, e.feature);
+                        this.areaTooltip.style.display = 'block';
                         this.moveAreaTooltip(e.domEvent);
                     });
-                    this.map.data.addListener('mousemove', (e) => this.moveAreaTooltip(e.domEvent));
-                    this.map.data.addListener('mouseout', () => {
-                        this.map.data.revertStyle();
-                        tip.style.display = 'none';
+                    layer.addListener('mousemove', (e) => this.moveAreaTooltip(e.domEvent));
+                    layer.addListener('mouseout', () => {
+                        layer.revertStyle();
+                        this.hideAreaTooltip(cfg);
                     });
                 } catch (error) {
                     console.error('Areas loading error:', error);
                 }
             },
-            applyAreaStyle() {
-                this.map.data.setStyle({
-                    visible: this.areasVisible,
+            applyAreaStyle(cfg) {
+                cfg.layer.setStyle({
+                    visible: cfg.visible,
                     clickable: true,
                     fillColor: '#000000',
                     fillOpacity: 0.03,
                     strokeColor: '#1f2a30',
                     strokeOpacity: 0.9,
-                    strokeWeight: 2.5,
-                    zIndex: 0
+                    strokeWeight: cfg.strokeWeight,
+                    zIndex: cfg.zIndex
                 });
             },
-            setAreasVisible(state) {
-                this.areasVisible = state;
-                this.map.data.revertStyle();
-                this.applyAreaStyle();
-                if (!state && this.areaTooltip) this.areaTooltip.style.display = 'none';
+            setAreasVisible(key, state) {
+                const cfg = this.areaLayers[key];
+                cfg.visible = state;
+                if (!cfg.layer) return; // still loading: the state is applied when the file arrives
+                cfg.layer.revertStyle();
+                this.applyAreaStyle(cfg);
+                if (!state) this.hideAreaTooltip(cfg);
+            },
+            hideAreaTooltip(cfg) {
+                // ignore a late mouseout when the pointer is already over the other layer
+                if (this.hoveredLayer !== cfg) return;
+                this.hoveredLayer = null;
+                if (this.areaTooltip) this.areaTooltip.style.display = 'none';
             },
             moveAreaTooltip(ev) {
                 if (!ev || !this.areaTooltip) return;
@@ -957,12 +998,18 @@
                 });
                 return { byGroup, total, houses };
             },
-            areaTooltipHtml(feature) {
-                const area = this.areas.find(a => a.feature === feature);
+            areaTooltipHtml(cfg, feature) {
+                const area = cfg.areas.find(a => a.feature === feature);
                 if (!area) return '';
                 const { byGroup, total, houses } = this.countInArea(area);
                 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
                 let html = `<div style="font-weight:bold;font-size:14px;margin-bottom:4px;">${esc(area.name)}</div>`;
+                const lea = feature.getProperty('lea');
+                if (lea) {
+                    const parts = feature.getProperty('parts') || [];
+                    html += `<div style="color:#777;font-size:12px;margin-bottom:4px;">${esc(lea)}` +
+                        (parts.length ? `<br>Includes: ${esc(parts.join(', '))}` : '') + '</div>';
+                }
                 const groups = Object.keys(byGroup).sort((a, b) =>
                     ((filterGroupOptions[a] || {}).sortOrder || 999) - ((filterGroupOptions[b] || {}).sortOrder || 999));
                 if (!groups.length) html += '<div style="color:#777;">No markers</div>';

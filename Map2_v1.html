@@ -545,6 +545,8 @@
             // 162 Dublin City electoral divisions (Amanda's electoral-divisions.csv, 15 Dec 2026).
             // Boundaries: Dublin City Council open data, CC BY 4.0
             ELECTORAL_URL: 'Dublin_Electoral_Areas.geojson',
+            // 11 Dublin City Local Electoral Areas (Amanda's LEAs DCC CSV, 20 Dec 2026)
+            LEAS_URL: 'Dublin_LEAs.geojson',
             DEFAULT_CENTER: { lat: 53.3511296, lng: -6.28588239999999 },
             CLUSTER_CONFIG: {
                 gridSize: 100,
@@ -754,6 +756,11 @@
                     })
                 );
                 filtersEl.appendChild(
+                    this.createToggle('Local Electoral Areas', this.areaLayers.leas.visible, '', (state) => {
+                        this.setAreasVisible('leas', state);
+                    })
+                );
+                filtersEl.appendChild(
                     this.createToggle('Postcodes', this.areaLayers.postcodes.visible, '', (state) => {
                         this.setAreasVisible('postcodes', state);
                     })
@@ -866,10 +873,11 @@
                     });
             },
             // ---------- Areas: hover a boundary to count the markers inside it ----------
-            // Two independent layers; when both are on, the smaller electoral areas are on top and get the hover
+            // Independent layers; when several are on, the smallest areas are on top and get the hover
             areaLayers: {
                 postcodes: { url: AppConfig.POSTCODES_URL, visible: false, strokeWeight: 2.5, zIndex: 0, layer: null, areas: [] },
-                electoral: { url: AppConfig.ELECTORAL_URL, visible: true, strokeWeight: 1.5, zIndex: 1, layer: null, areas: [] }
+                leas: { url: AppConfig.LEAS_URL, visible: false, strokeWeight: 3.5, zIndex: 1, layer: null, areas: [] },
+                electoral: { url: AppConfig.ELECTORAL_URL, visible: true, strokeWeight: 1.5, zIndex: 2, layer: null, areas: [] }
             },
             areaTooltip: null,
             hoveredLayer: null,
