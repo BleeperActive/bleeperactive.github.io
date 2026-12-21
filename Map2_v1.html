@@ -545,7 +545,7 @@
             // 162 Dublin City electoral divisions (Amanda's electoral-divisions.csv, 15 Dec 2026).
             // Boundaries: Dublin City Council open data, CC BY 4.0
             ELECTORAL_URL: 'Dublin_Electoral_Areas.geojson',
-            // 11 DCC Areas = Dublin City Local Electoral Areas (Amanda's LEAs DCC CSV, 20 Dec 2026); the 162 electoral areas are fitted to them
+            // 11 Dublin City Local Electoral Areas (Amanda's LEAs DCC CSV, 20 Dec 2026)
             LEAS_URL: 'Dublin_LEAs.geojson',
             DEFAULT_CENTER: { lat: 53.3511296, lng: -6.28588239999999 },
             CLUSTER_CONFIG: {
@@ -756,7 +756,7 @@
                     })
                 );
                 filtersEl.appendChild(
-                    this.createToggle('DCC Areas', this.areaLayers.leas.visible, '', (state) => {
+                    this.createToggle('Local Electoral Areas', this.areaLayers.leas.visible, '', (state) => {
                         this.setAreasVisible('leas', state);
                     })
                 );
