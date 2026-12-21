@@ -542,11 +542,11 @@
             GROUP_COLUMN: 'group',
             // Dublin postcode areas (from Dublin_Areas.kml sent by Amanda, 8 Dec 2026)
             POSTCODES_URL: 'Dublin_Areas.geojson',
-            // 162 Dublin City electoral divisions (Amanda's electoral-divisions.csv, 15 Dec 2026).
-            // Boundaries: Dublin City Council open data, CC BY 4.0
-            ELECTORAL_URL: 'Dublin_Electoral_Areas.geojson',
-            // 11 Dublin City Local Electoral Areas (Amanda's LEAs DCC CSV, 20 Dec 2026)
-            LEAS_URL: 'Dublin_LEAs.geojson',
+            // Official statutory boundaries 2026 (Tailte Eireann, CC BY 4.0), Dublin City only:
+            // 162 electoral divisions (Phoenix Park split by its two LEAs = 163 areas) and the 11 LEAs (DCC Areas),
+            // DCC Areas are dissolved from the same divisions, so their borders match exactly
+            ELECTORAL_URL: 'Dublin_Electoral_Areas_2026.geojson',
+            LEAS_URL: 'Dublin_DCC_Areas_2026.geojson',
             DEFAULT_CENTER: { lat: 53.3511296, lng: -6.28588239999999 },
             CLUSTER_CONFIG: {
                 gridSize: 100,
@@ -756,7 +756,7 @@
                     })
                 );
                 filtersEl.appendChild(
-                    this.createToggle('Local Electoral Areas', this.areaLayers.leas.visible, '', (state) => {
+                    this.createToggle('DCC Areas', this.areaLayers.leas.visible, '', (state) => {
                         this.setAreasVisible('leas', state);
                     })
                 );
@@ -767,7 +767,7 @@
                 );
                 const areasNote = document.createElement('div');
                 areasNote.style.cssText = 'font-size:11px;color:#888;padding:2px 8px;max-width:200px;line-height:1.35;';
-                areasNote.innerHTML = 'Hover an area to count markers.<br>Electoral boundaries: <a href="https://data.gov.ie/dataset/electoral-divisions-dcc" target="_blank" rel="noopener" style="color:#888;">Dublin City Council</a>, ' +
+                areasNote.innerHTML = 'Hover an area to count markers.<br>Boundaries 2026: <a href="https://data.gov.ie/dataset/electoral-divisions-national-statutory-boundaries-ungeneralised-20261" target="_blank" rel="noopener" style="color:#888;">Tailte \u00c9ireann</a>, ' +
                     '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#888;">CC BY 4.0</a>';
                 filtersEl.appendChild(areasNote);
             },
