@@ -1323,15 +1323,17 @@
                         return {
                             props: f.properties, polys, rings,
                             color: this.densityClass(f.properties.density).color,
+                            dark: AppConfig.DENSITY_CLASSES.indexOf(this.densityClass(f.properties.density)) >= 3,
                             box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
                             geoBox: [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)]
                         };
                     });
+                    items.sort((a, b) => a.dark - b.dark); // dark areas last, so their white borders stay on top
                     const layer = this.createTileLayer('Population density', 0.6, (ctx, k, x0, y0, size) => {
-                        ctx.strokeStyle = '#ffffff';
-                        ctx.lineWidth = k < 2 ** 13 ? 0.25 : k < 2 ** 14 ? 0.6 : 1; // thin borders when zoomed out, or they wash out the colours
+                        // thinner when zoomed out, or the borders hide the colours
+                        const width = k < 2 ** 13 ? 0.25 : k < 2 ** 14 ? 0.6 : 1;
                         ctx.lineJoin = 'round';
-                        items.forEach(({ box, rings, color }) => {
+                        items.forEach(({ box, rings, color, dark }) => {
                             if (box[2] * k < x0 - 2 || box[0] * k > x0 + size + 2 || box[3] * k < y0 - 2 || box[1] * k > y0 + size + 2) return;
                             ctx.beginPath();
                             rings.forEach(r => {
@@ -1340,6 +1342,8 @@
                             });
                             ctx.fillStyle = color;
                             ctx.fill('evenodd');
+                            ctx.strokeStyle = dark ? '#ffffff' : '#37474f'; // white is invisible on pale areas, dark on dark ones
+                            ctx.lineWidth = dark ? width : width + 0.35;
                             ctx.stroke();
                         });
                     });
