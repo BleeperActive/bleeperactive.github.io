@@ -760,6 +760,15 @@
             AREAS_URL: 'Cork_Areas.geojson',
             EXPANDED_AREA_URL: 'Cork_Expanded_Area.geojson',
             BUS_STOPS_URL: 'Bus_Stops.csv',
+            DENSITY_URL: 'Cork_Population_Density.geojson',
+            // people per km², low to high; each class holds about a fifth of the Small Areas
+            DENSITY_CLASSES: [
+                { max: 2000, color: '#ffffcc', label: 'Under 2,000' },
+                { max: 3700, color: '#a1dab4', label: '2,000 – 3,700' },
+                { max: 5400, color: '#41b6c4', label: '3,700 – 5,400' },
+                { max: 7600, color: '#2c7fb8', label: '5,400 – 7,600' },
+                { max: Infinity, color: '#253494', label: '7,600 and over' }
+            ],
             DEFAULT_CENTER: { lat: 51.8985, lng: -8.4756 },
             CLUSTER_CONFIG: {
                 gridSize: 60,
@@ -818,6 +827,7 @@
                     Directions.init(this.map);
                     await this.loadAreas();
                     await this.loadBusStops();
+                    await this.loadDensity();
                 } catch (error) {
                     console.error('Initialization error:', error);
                 }
@@ -988,6 +998,9 @@
                 filtersEl.appendChild(
                     this.createToggle('Bus Stops', true, '#263238', (state) => this.setBusStopsVisible(state))
                 );
+                filtersEl.appendChild(
+                    this.createToggle('Population Density', true, '#2c7fb8', (state) => this.setDensityVisible(state))
+                );
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -1149,70 +1162,228 @@
                     console.error('Areas loading error:', error);
                 }
             },
+            // lng/lat -> Web Mercator world pixels at zoom 0 (0..256)
+            toWorld([lng, lat]) {
+                const s = Math.sin(lat * Math.PI / 180);
+                return [(lng + 180) / 360 * 256, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256];
+            },
+            // Layer drawn on canvas map tiles: thousands of shapes pan as fast as the map itself.
+            // draw(ctx, k, x0, y0): k = world-to-pixel scale, x0/y0 = tile origin in pixels
+            createTileLayer(name, opacity, draw) {
+                const SIZE = 256;
+                return {
+                    tileSize: new google.maps.Size(SIZE, SIZE),
+                    maxZoom: 22,
+                    name,
+                    getTile: (coord, zoom, doc) => {
+                        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+                        const canvas = doc.createElement('canvas');
+                        canvas.width = canvas.height = SIZE * ratio;
+                        canvas.style.cssText = `width:${SIZE}px;height:${SIZE}px;opacity:${opacity};`;
+                        const ctx = canvas.getContext('2d');
+                        ctx.scale(ratio, ratio);
+                        draw(ctx, 2 ** zoom, coord.x * SIZE, coord.y * SIZE, SIZE);
+                        return canvas;
+                    },
+                    releaseTile: () => { }
+                };
+            },
+            showTileLayer(layer, state, atBottom) {
+                const overlays = this.map.overlayMapTypes;
+                const index = overlays.getArray().indexOf(layer);
+                if (index >= 0) overlays.removeAt(index);
+                if (state) atBottom ? overlays.insertAt(0, layer) : overlays.push(layer);
+            },
             async loadBusStops() {
                 try {
-                    const layer = new google.maps.Data();
                     const rows = await d3.csv(AppConfig.BUS_STOPS_URL);
                     const areas = this.areas || [];
                     const inSet = (lng, lat, set) => areas.some(a =>
                         a.feature.getProperty('set') === set && this.pointInArea(lng, lat, a));
+                    const stops = [];
                     rows.forEach(r => {
                         const lat = parseFloat(r.stop_lat), lng = parseFloat(r.stop_lon);
                         if (isNaN(lat) || isNaN(lng)) return;
                         const lea = inSet(lng, lat, 'lea'), expanded = inSet(lng, lat, 'expanded');
                         if (!lea && !expanded) return; // only stops inside the area contours
-                        layer.add({
-                            geometry: new google.maps.Data.Point({ lat, lng }),
-                            properties: { name: r.stop_name, code: r.stop_code, lea, expanded }
+                        const [x, y] = this.toWorld([lng, lat]);
+                        stops.push({ lat, lng, x, y, name: r.stop_name, code: r.stop_code, lea, expanded });
+                    });
+                    const layer = this.createTileLayer('Bus stops', 0.9, (ctx, k, x0, y0, size) => {
+                        stops.forEach(s => {
+                            if (!this.stopShown(s)) return;
+                            const x = s.x * k - x0, y = s.y * k - y0;
+                            if (x < -5 || y < -5 || x > size + 5 || y > size + 5) return;
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+                            ctx.fillStyle = '#263238';
+                            ctx.fillRect(x - 2.5, y - 2.5, 5, 5);
                         });
                     });
-                    this.busStops = { layer };
-                    this.applyBusStopStyle();
                     const info = new google.maps.InfoWindow();
-                    this.busStops.info = info;
-                    layer.addListener('click', (e) => {
+                    this.busStops = { layer, info, stops };
+                    this.map.addListener('click', (e) => {
+                        const stop = this.stopAt(e.latLng);
+                        if (!stop) return;
                         const div = document.createElement('div');
                         div.style.font = '13px/1.45 Arial,sans-serif';
                         const b = document.createElement('b');
-                        b.textContent = e.feature.getProperty('name');
+                        b.textContent = stop.name;
                         div.append('Bus stop: ', b);
-                        const code = e.feature.getProperty('code');
-                        if (code) div.append(document.createElement('br'), 'Stop number: ' + code);
+                        if (stop.code) div.append(document.createElement('br'), 'Stop number: ' + stop.code);
                         info.setContent(div);
-                        info.setPosition(e.latLng);
+                        info.setPosition({ lat: stop.lat, lng: stop.lng });
                         info.open(this.map);
+                    });
+                    this.map.addListener('mousemove', (e) => {
+                        const cursor = this.stopAt(e.latLng) ? 'pointer' : null;
+                        if (cursor === this.busStops.cursor) return;
+                        this.busStops.cursor = cursor;
+                        this.map.setOptions({ draggableCursor: cursor });
                     });
                     this.setBusStopsVisible(this.busStopsVisible !== false);
                 } catch (error) {
                     console.error('Bus stops loading error:', error);
                 }
             },
+            // follow the area contours that are switched on; none on = stops in any contour
+            stopShown(stop) {
+                return !this.areaSet || stop[this.areaSet];
+            },
+            stopAt(latLng) {
+                if (!this.busStops || this.busStopsVisible === false) return null;
+                const k = 2 ** this.map.getZoom(), [x, y] = this.toWorld([latLng.lng(), latLng.lat()]);
+                let best = null, bestDist = 7; // px
+                this.busStops.stops.forEach(s => {
+                    const d = Math.max(Math.abs(s.x - x), Math.abs(s.y - y)) * k;
+                    if (d < bestDist && this.stopShown(s)) { best = s; bestDist = d; }
+                });
+                return best;
+            },
+            densityClass(value) {
+                return AppConfig.DENSITY_CLASSES.find(c => value < c.max);
+            },
+            async loadDensity() {
+                try {
+                    const geojson = await (await fetch(AppConfig.DENSITY_URL)).json();
+                    const items = geojson.features.map(f => {
+                        const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
+                        const rings = polys.flat().map(r => r.map(p => this.toWorld(p)));
+                        const xs = rings.flatMap(r => r.map(p => p[0])), ys = rings.flatMap(r => r.map(p => p[1]));
+                        const lngs = polys.flat(2).map(p => p[0]), lats = polys.flat(2).map(p => p[1]);
+                        return {
+                            props: f.properties, polys, rings,
+                            color: this.densityClass(f.properties.density).color,
+                            box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+                            geoBox: [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)]
+                        };
+                    });
+                    const layer = this.createTileLayer('Population density', 0.6, (ctx, k, x0, y0, size) => {
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = k < 2 ** 13 ? 0.25 : k < 2 ** 14 ? 0.6 : 1; // thin borders when zoomed out, or they wash out the colours
+                        ctx.lineJoin = 'round';
+                        items.forEach(({ box, rings, color }) => {
+                            if (box[2] * k < x0 - 2 || box[0] * k > x0 + size + 2 || box[3] * k < y0 - 2 || box[1] * k > y0 + size + 2) return;
+                            ctx.beginPath();
+                            rings.forEach(r => {
+                                r.forEach(([x, y], i) => i ? ctx.lineTo(x * k - x0, y * k - y0) : ctx.moveTo(x * k - x0, y * k - y0));
+                                ctx.closePath();
+                            });
+                            ctx.fillStyle = color;
+                            ctx.fill('evenodd');
+                            ctx.stroke();
+                        });
+                    });
+
+                    const tip = this.areaTooltip;
+                    const outline = new google.maps.Polygon({
+                        clickable: false, fillOpacity: 0, strokeColor: '#111111', strokeWeight: 2.5, zIndex: 2
+                    });
+                    let current = null, dragging = false;
+                    const clear = () => {
+                        if (!current) return;
+                        current = null;
+                        outline.setMap(null);
+                        if (tip) tip.style.display = 'none';
+                    };
+                    this.map.addListener('dragstart', () => { dragging = true; clear(); });
+                    this.map.addListener('dragend', () => { dragging = false; });
+                    this.map.addListener('zoom_changed', clear);
+                    this.map.addListener('mouseout', clear);
+                    this.map.addListener('mousemove', (e) => {
+                        if (!this.densityVisible || dragging) return;
+                        const lng = e.latLng.lng(), lat = e.latLng.lat();
+                        const inside = it => lng >= it.geoBox[0] && lng <= it.geoBox[2] && lat >= it.geoBox[1] && lat <= it.geoBox[3] &&
+                            this.pointInArea(lng, lat, it);
+                        const hit = current && inside(current) ? current : items.find(inside);
+                        if (!hit) return clear();
+                        if (hit !== current) {
+                            current = hit;
+                            outline.setPaths(hit.polys.flat().map(r => r.map(p => ({ lng: p[0], lat: p[1] }))));
+                            outline.setMap(this.map);
+                            if (tip) {
+                                tip.innerHTML = this.densityTooltipHtml(hit.props, e.latLng);
+                                tip.style.display = 'block';
+                            }
+                        }
+                        this.moveAreaTooltip(e.domEvent);
+                    });
+
+                    const legend = document.createElement('div');
+                    legend.id = 'density-legend';
+                    legend.style.cssText = 'margin:10px;padding:10px 12px;background:rgba(255,255,255,.95);border-radius:8px;' +
+                        'box-shadow:0 2px 10px rgba(0,0,0,.15);font:13px/1.5 Arial,sans-serif;color:#333;';
+                    legend.innerHTML = '<div style="font-weight:bold;">Population density</div>' +
+                        '<div style="font-size:12px;color:#666;margin-bottom:6px;">people per km², Census 2022</div>' +
+                        [...AppConfig.DENSITY_CLASSES].reverse().map(c =>
+                            `<div style="display:flex;align-items:center;"><span style="width:18px;height:14px;margin-right:8px;background:${c.color};border:1px solid rgba(0,0,0,.25);"></span>${c.label}</div>`
+                        ).join('') +
+                        '<div style="font-size:11px;color:#666;margin-top:6px;">Source: <a href="https://www.cso.ie/en/census/census2022/census2022smallareapopulationstatistics/" target="_blank" rel="noopener" style="color:#666;">CSO</a>, Tailte Éireann (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#666;">CC BY 4.0</a>)</div>';
+                    this.map.controls[google.maps.ControlPosition.RIGHT_TOP].push(legend);
+
+                    this.density = { layer, legend, items, clear };
+                    this.setDensityVisible(this.densityVisible !== false);
+                } catch (error) {
+                    console.error('Population density loading error:', error);
+                }
+            },
+            setDensityVisible(state) {
+                this.densityVisible = state;
+                if (!this.density) return;
+                this.showTileLayer(this.density.layer, state, true);
+                this.density.clear();
+                this.map.setOptions({ clickableIcons: !state }); // Google place icons would block the hover
+                this.density.legend.style.display = state ? '' : 'none';
+                if (this.areaTooltip) this.areaTooltip.style.display = 'none';
+                this.map.data.revertStyle();
+                this.applyAreaStyle();
+            },
+            densityTooltipHtml(props, latLng) {
+                const num = v => Number(v).toLocaleString('en-IE');
+                const title = String(props.ed).toLowerCase().replace(/(^|[\s(.-]|'(?=\S\S))([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
+                let html = `<div style="font-weight:bold;font-size:14px;">${title}</div>` +
+                    `<div style="font-size:12px;color:#777;margin-bottom:4px;">Small Area ${props.code}</div>` +
+                    `<div><b>${num(props.density)}</b> people per km²</div>` +
+                    `<div>Population: <b>${num(props.population)}</b></div>`;
+                // keep the marker count of the switched-on contour under the cursor
+                const area = this.areas.find(a => a.feature.getProperty('set') === this.areaSet &&
+                    this.pointInArea(latLng.lng(), latLng.lat(), a));
+                if (area) html += `<div style="border-top:1px solid #ddd;margin-top:6px;padding-top:6px;">${this.areaTooltipHtml(area.feature)}</div>`;
+                return html;
+            },
             applyBusStopStyle() {
-                if (!this.busStops) return;
-                // follow the area contours that are switched on; none on = stops in any contour
-                this.busStops.layer.setStyle(f => ({
-                    visible: !this.areaSet || !!f.getProperty(this.areaSet),
-                    icon: {
-                        path: 'M -3 -3 L 3 -3 L 3 3 L -3 3 Z',
-                        scale: 1,
-                        fillColor: '#263238',
-                        fillOpacity: 0.9,
-                        strokeColor: '#ffffff',
-                        strokeWeight: 1
-                    },
-                    zIndex: 1
-                }));
+                if (this.busStops) this.showTileLayer(this.busStops.layer, this.busStopsVisible); // redraw for the chosen contour
             },
             setBusStopsVisible(state) {
                 this.busStopsVisible = state;
                 if (!this.busStops) return;
-                this.busStops.layer.setMap(state ? this.map : null);
+                this.showTileLayer(this.busStops.layer, state);
                 if (!state) this.busStops.info.close();
             },
             applyAreaStyle() {
                 this.map.data.setStyle(f => ({
                     visible: f.getProperty('set') === this.areaSet,
-                    clickable: true,
+                    clickable: !(this.density && this.densityVisible), // density layer takes the hover while it is on
                     fillColor: '#000000',
                     fillOpacity: 0.03,
                     strokeColor: '#1f2a30',
@@ -1764,7 +1935,7 @@
                     this.route();
                 };
                 map.addListener('click', (e) => {
-                    if (panel.classList.contains('collapsed')) return;
+                    if (panel.classList.contains('collapsed') || MapApp.stopAt(e.latLng)) return;
                     const which = !this.points.from ? 'from' : !this.points.to ? 'to' : null;
                     if (which) this.setPointFromMap(which, e.latLng.lng(), e.latLng.lat());
                 });
