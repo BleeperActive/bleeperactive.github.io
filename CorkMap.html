@@ -617,7 +617,45 @@
             white-space: nowrap;
         }
 
+        #measure-box {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: none;
+            background: rgba(255, 255, 255, 0.97);
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+            padding: 9px 14px;
+            font: 13px/1.45 Arial, sans-serif;
+            color: #333;
+            text-align: center;
+            white-space: nowrap;
+            z-index: 1001;
+        }
+
+        #measure-box b {
+            font-size: 16px;
+        }
+
+        #measure-box a {
+            color: #4285f4;
+            cursor: pointer;
+            margin-left: 10px;
+        }
+
+        #measure-box small {
+            display: block;
+            font-size: 12px;
+            color: #777;
+        }
+
         @media (max-width: 700px) {
+            #measure-box {
+                top: auto;
+                bottom: 64px;
+            }
+
             #left-panels {
                 display: contents;
             }
@@ -643,6 +681,10 @@
 
 <body>
     <div id="map"></div>
+    <div id="measure-box">
+        <span id="measure-total"></span><a id="measure-clear">Clear</a>
+        <small>Click the map to add points, click a point to remove it</small>
+    </div>
     <div id="left-panels">
     <div id="filters">
         <div class="filter-title">Filter by Group</div>
@@ -1001,6 +1043,10 @@
                 filtersEl.appendChild(
                     this.createToggle('Population Density', true, '#2c7fb8', (state) => this.setDensityVisible(state))
                 );
+                filtersEl.appendChild(document.createElement('hr'));
+                filtersEl.appendChild(
+                    this.createToggle('Measure Distance', false, '#e53935', (state) => Measure.setActive(state))
+                );
             },
             createToggle(name, initialState, color, onToggleCallback) {
                 const container = document.createElement('div');
@@ -1144,6 +1190,7 @@
                     this.areaTooltip = tip;
 
                     this.map.data.addListener('mouseover', (e) => {
+                        if (Measure.active) return;
                         this.map.data.revertStyle();
                         this.map.data.overrideStyle(e.feature, {
                             strokeColor: '#00897b', strokeWeight: 3, fillColor: '#00897b', fillOpacity: 0.12
@@ -1223,6 +1270,7 @@
                     const info = new google.maps.InfoWindow();
                     this.busStops = { layer, info, stops };
                     this.map.addListener('click', (e) => {
+                        if (Measure.active) return;
                         const stop = this.stopAt(e.latLng);
                         if (!stop) return;
                         const div = document.createElement('div');
@@ -1236,6 +1284,7 @@
                         info.open(this.map);
                     });
                     this.map.addListener('mousemove', (e) => {
+                        if (Measure.active) return;
                         const cursor = this.stopAt(e.latLng) ? 'pointer' : null;
                         if (cursor === this.busStops.cursor) return;
                         this.busStops.cursor = cursor;
@@ -1311,7 +1360,7 @@
                     this.map.addListener('zoom_changed', clear);
                     this.map.addListener('mouseout', clear);
                     this.map.addListener('mousemove', (e) => {
-                        if (!this.densityVisible || dragging) return;
+                        if (!this.densityVisible || dragging || Measure.active) return;
                         const lng = e.latLng.lng(), lat = e.latLng.lat();
                         const inside = it => lng >= it.geoBox[0] && lng <= it.geoBox[2] && lat >= it.geoBox[1] && lat <= it.geoBox[3] &&
                             this.pointInArea(lng, lat, it);
@@ -1352,11 +1401,15 @@
                 if (!this.density) return;
                 this.showTileLayer(this.density.layer, state, true);
                 this.density.clear();
-                this.map.setOptions({ clickableIcons: !state }); // Google place icons would block the hover
+                this.updateClickableIcons();
                 this.density.legend.style.display = state ? '' : 'none';
                 if (this.areaTooltip) this.areaTooltip.style.display = 'none';
                 this.map.data.revertStyle();
                 this.applyAreaStyle();
+            },
+            // Google place icons would block the density hover and the measuring clicks
+            updateClickableIcons() {
+                this.map.setOptions({ clickableIcons: !(this.density && this.densityVisible) && !Measure.active });
             },
             densityTooltipHtml(props, latLng) {
                 const num = v => Number(v).toLocaleString('en-IE');
@@ -1383,7 +1436,7 @@
             applyAreaStyle() {
                 this.map.data.setStyle(f => ({
                     visible: f.getProperty('set') === this.areaSet,
-                    clickable: !(this.density && this.densityVisible), // density layer takes the hover while it is on
+                    clickable: !(this.density && this.densityVisible) && !Measure.active, // the density layer or the measuring tool takes the mouse
                     fillColor: '#000000',
                     fillOpacity: 0.03,
                     strokeColor: '#1f2a30',
@@ -1481,19 +1534,19 @@
                 this.updateMarkerVisibility();
             },
             setupMarkerListeners(marker, lat, lng, data) {
-                marker.addListener('click', () => this.showStreetView(lat, lng, data));
+                marker.addListener('click', () => Measure.active ? Measure.add({ lat, lng }) : this.showStreetView(lat, lng, data));
                 const infoWindow = new google.maps.InfoWindow({
                     content: this.createInfoContent(data)
                 });
-                marker.addListener('mouseover', () => infoWindow.open(this.map, marker));
+                marker.addListener('mouseover', () => Measure.active || infoWindow.open(this.map, marker));
                 marker.addListener('mouseout', () => infoWindow.close());
             },
             setupHousefrontMarkerListeners(marker, lat, lng, data) {
-                marker.addListener('click', () => this.showStreetView(lat, lng, data));
+                marker.addListener('click', () => Measure.active ? Measure.add({ lat, lng }) : this.showStreetView(lat, lng, data));
                 const infoWindow = new google.maps.InfoWindow({
                     content: this.createHousefrontInfoContent(data)
                 });
-                marker.addListener('mouseover', () => infoWindow.open(this.map, marker));
+                marker.addListener('mouseover', () => Measure.active || infoWindow.open(this.map, marker));
                 marker.addListener('mouseout', () => infoWindow.close());
             },
             createInfoContent(data) {
@@ -1901,6 +1954,78 @@
         window.hideStreetViewPopup = hideStreetViewPopup;
     </script>
     <script>
+        // Measuring tool: click to add points, click a point to remove it, total length of the line
+        const Measure = {
+            active: false,
+            points: [], // google.maps.Marker, in click order
+            line: null,
+
+            setActive(state) {
+                const map = MapApp.map;
+                this.active = state;
+                if (!this.line) {
+                    this.line = new google.maps.Polyline({
+                        map, geodesic: true, clickable: false, strokeColor: '#e53935', strokeWeight: 3, zIndex: 5000
+                    });
+                    map.addListener('click', (e) => { if (this.active) this.add(e.latLng); });
+                    document.getElementById('measure-clear').onclick = () => this.clear();
+                }
+                map.setOptions({ draggableCursor: state ? 'crosshair' : null, disableDoubleClickZoom: state });
+                MapApp.updateClickableIcons();
+                MapApp.map.data.revertStyle();
+                MapApp.applyAreaStyle();
+                if (MapApp.density) MapApp.density.clear();
+                if (MapApp.areaTooltip) MapApp.areaTooltip.style.display = 'none';
+                if (MapApp.busStops) MapApp.busStops.info.close();
+                document.getElementById('measure-box').style.display = state ? 'block' : 'none';
+                this.clear();
+            },
+
+            add(position) {
+                const added = Date.now();
+                const point = new google.maps.Marker({
+                    map: MapApp.map,
+                    position,
+                    zIndex: 6000,
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE, scale: 6,
+                        fillColor: '#e53935', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 2
+                    }
+                });
+                point.addListener('click', () => {
+                    if (Date.now() - added < 400) return; // second half of a double click
+                    point.setMap(null);
+                    this.points = this.points.filter(p => p !== point);
+                    this.update();
+                });
+                this.points.push(point);
+                this.update();
+            },
+
+            clear() {
+                this.points.forEach(p => p.setMap(null));
+                this.points = [];
+                this.update();
+            },
+
+            // great-circle distance in metres
+            distance(a, b) {
+                const rad = Math.PI / 180;
+                const h = Math.sin((b.lat() - a.lat()) * rad / 2) ** 2 +
+                    Math.cos(a.lat() * rad) * Math.cos(b.lat() * rad) * Math.sin((b.lng() - a.lng()) * rad / 2) ** 2;
+                return 2 * 6371008.8 * Math.asin(Math.sqrt(h));
+            },
+
+            update() {
+                const path = this.points.map(p => p.getPosition());
+                this.line.setPath(path);
+                const metres = path.slice(1).reduce((sum, p, i) => sum + this.distance(path[i], p), 0);
+                const text = metres < 1000 ? Math.round(metres) + ' m' : (metres / 1000).toFixed(2) + ' km';
+                document.getElementById('measure-total').innerHTML = 'Total distance: <b>' + text + '</b>';
+                document.getElementById('measure-clear').style.display = path.length ? '' : 'none';
+            }
+        };
+
         const Directions = {
             TOKEN: 'pk.eyJ1IjoicGF0cnlrLXdhc2lrIiwiYSI6ImNsenYybWswODAycXQyaXMybjE5djhvM2kifQ.79z21hharyuCVPDefwAimA',
             map: null,
@@ -1935,7 +2060,7 @@
                     this.route();
                 };
                 map.addListener('click', (e) => {
-                    if (panel.classList.contains('collapsed') || MapApp.stopAt(e.latLng)) return;
+                    if (Measure.active || panel.classList.contains('collapsed') || MapApp.stopAt(e.latLng)) return;
                     const which = !this.points.from ? 'from' : !this.points.to ? 'to' : null;
                     if (which) this.setPointFromMap(which, e.latLng.lng(), e.latLng.lat());
                 });
@@ -2084,7 +2209,7 @@
 
                 const path = r.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
                 this.line = new google.maps.Polyline({
-                    map: this.map, path, strokeColor: '#4285f4', strokeOpacity: 0.9, strokeWeight: 6, zIndex: 2500
+                    map: this.map, path, clickable: false, strokeColor: '#4285f4', strokeOpacity: 0.9, strokeWeight: 6, zIndex: 2500
                 });
                 const bounds = new google.maps.LatLngBounds();
                 path.forEach(p => bounds.extend(p));
