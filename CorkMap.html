@@ -762,7 +762,7 @@
             "Installed": { color: "#008000", sortOrder: 5 },
             "Bleeper Locations Planning": { color: "#fcec03", sortOrder: 6 },
             "Existing": { color: "#008000", sortOrder: 7 },
-            "Expansion": { color: "#0000ff", sortOrder: 8 },
+            "Expansion": { color: "#FF6B01", sortOrder: 8 },
             // "MM feedback provided": { color: "#0000FF", sortOrder: 2 },
             // "Awaiting PE review": { color: "#000000", sortOrder: 3 },
         };
@@ -838,7 +838,7 @@
             getMarkerConfig() {
                 return {
                     path: google.maps.SymbolPath.CIRCLE,
-                    scale: 6,
+                    scale: 10, // big enough for the number inside
                     fillColor: '#4285f4',
                     fillOpacity: 1,
                     strokeWeight: 1,
@@ -1134,15 +1134,19 @@
                 this.data.allMarkers = [];
                 data
                     .filter(d => d.coordinates && d.coordinates.includes(','))
-                    .forEach(d => {
+                    .forEach((d, i) => {
                         const [lat, lng] = d.coordinates.split(',').map(Number);
                         const groupEntry = this.data.availableGroups.find(g => g.group === (d[AppConfig.GROUP_COLUMN] || ''));
                         const markerColor = filterGroupOptions[d.group] ? filterGroupOptions[d.group].color : '#4285f4';
                         const marker = new google.maps.Marker({
                             position: { lat, lng },
                             title: d.name || 'Location',
-                            icon: Object.assign(this.getMarkerConfig(), { fillColor: markerColor })
+                            icon: Object.assign(this.getMarkerConfig(), { fillColor: markerColor }),
+                            // number from column A (Ref) of the sheet
+                            label: d.Ref ? { text: String(d.Ref), color: '#ffffff', fontSize: '11px', fontWeight: 'bold' } : null,
+                            zIndex: i + 1 // keeps each number with its own circle where markers overlap
                         });
+                        marker.baseZIndex = i + 1;
                         marker.csvData = d;
                         marker.groupValue = d[AppConfig.GROUP_COLUMN] || '';
                         this.setupMarkerListeners(marker, lat, lng, d);
@@ -1794,7 +1798,7 @@
                     if (marker.originalIcon) {
                         marker.setIcon(marker.originalIcon);
                     }
-                    marker.setZIndex(null);
+                    marker.setZIndex(marker.baseZIndex);
 
                     // Determine if marker should be visible
                     const isVisible = MapApp.data.groupStates[marker.groupValue] === true;
