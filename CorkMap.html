@@ -38,14 +38,15 @@
 
         #filters {
             position: relative;
-            flex-shrink: 0;
+            flex-shrink: 1;
+            min-height: 200px;
             background: rgba(255, 255, 255, 0.95);
             border-radius: 8px;
             box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
             padding: 15px;
             font-family: Arial, sans-serif;
             z-index: 1000;
-            max-height: 500px;
+            max-height: 660px;
             overflow-y: auto;
             min-width: 200px;
         }
@@ -495,6 +496,10 @@
             min-height: 0;
         }
 
+        #directions.collapsed {
+            flex-shrink: 0;
+        }
+
         #directions.collapsed #directions-body {
             display: none;
         }
@@ -650,7 +655,35 @@
             color: #777;
         }
 
+        #filters {
+            width: 320px;
+        }
+
+        .toggle-note,
+        .places-source {
+            font-size: 12px;
+            line-height: 1.4;
+            color: #666;
+        }
+
+        .toggle-note {
+            padding: 0 48px 0 30px;
+        }
+
+        .places-source {
+            margin: 0 8px;
+            font-size: 11px;
+        }
+
+        .places-source a {
+            color: #666;
+        }
+
         @media (max-width: 700px) {
+            #filters {
+                width: min(320px, calc(100% - 20px));
+            }
+
             #measure-box {
                 top: auto;
                 bottom: 64px;
@@ -664,6 +697,7 @@
                 position: absolute;
                 top: 60px;
                 left: 10px;
+                max-height: min(500px, calc(100% - 130px));
             }
 
             #directions {
@@ -803,6 +837,21 @@
             EXPANDED_AREA_URL: 'Cork_Expanded_Area.geojson',
             BUS_STOPS_URL: 'Bus_Stops.csv',
             DENSITY_URL: 'Cork_Population_Density.geojson',
+            ROADS_URL: 'Cork_Roads.geojson',
+            SHOPS_URL: 'Cork_Shops.json',
+            CENTRES_URL: 'Cork_Centres.geojson',
+            PLACES_URL: 'Cork_Places.json',
+            CYCLE_URL: 'Cork_Cycle_Lanes.geojson',
+            SHOPS_COLOR: '#5d4037',
+            CENTRES_COLOR: '#00897b',
+            CYCLE_COLOR: '#2e9e3f',
+            SHOP_TYPES: { mall: 'Shopping centre', supermarket: 'Supermarket', convenience: 'Convenience shop' },
+            PLACE_TYPES: {
+                school: { name: 'Schools', label: 'School', letter: 'S', color: '#455a64' },
+                college: { name: 'Colleges and Universities', label: 'College or university', letter: 'U', color: '#ad1457' },
+                hospital: { name: 'Hospitals', label: 'Hospital', letter: 'H', color: '#c62828' }
+            },
+            ROAD_COLORS: { N: '#d50000', R: '#8e24aa' }, // national (N, M) and regional (R)
             // people per km², low to high; each class holds about a fifth of the Small Areas
             DENSITY_CLASSES: [
                 { max: 2000, color: '#ffffcc', label: 'Under 2,000' },
@@ -870,6 +919,8 @@
                     await this.loadAreas();
                     await this.loadBusStops();
                     await this.loadDensity();
+                    await this.loadPlaces();
+                    await this.loadRoads();
                 } catch (error) {
                     console.error('Initialization error:', error);
                 }
@@ -1038,11 +1089,24 @@
                 };
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(
-                    this.createToggle('Bus Stops', true, '#263238', (state) => this.setBusStopsVisible(state))
+                    this.createToggle('Bus Stops', false, '#263238', (state) => this.setBusStopsVisible(state))
                 );
                 filtersEl.appendChild(
-                    this.createToggle('Population Density', true, '#2c7fb8', (state) => this.setDensityVisible(state))
+                    this.createToggle('Population Density', false, '#2c7fb8', (state) => this.setDensityVisible(state))
                 );
+                filtersEl.appendChild(document.createElement('hr'));
+                filtersEl.appendChild(this.createPlacesSection());
+                filtersEl.appendChild(document.createElement('hr'));
+                filtersEl.appendChild(
+                    this.createToggle('National Roads (N)', true, AppConfig.ROAD_COLORS.N, (state) => this.setRoadsVisible('N', state))
+                );
+                filtersEl.appendChild(
+                    this.createToggle('Regional Roads (R)', true, AppConfig.ROAD_COLORS.R, (state) => this.setRoadsVisible('R', state))
+                );
+                const roadSource = document.createElement('div');
+                roadSource.style.cssText = 'font-size:11px;color:#666;';
+                roadSource.innerHTML = 'Roads &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:#666;">OpenStreetMap</a>';
+                filtersEl.appendChild(roadSource);
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(
                     this.createToggle('Measure Distance', false, '#e53935', (state) => Measure.setActive(state))
@@ -1162,6 +1226,8 @@
                     if (this.map.getZoom() > 17) this.map.setZoom(17);
                 });
             },
+            busStopsVisible: false, // start with the new layers easy to read
+            densityVisible: false,
             areas: [],
             areaSet: 'lea',
             areaToggles: {},
@@ -1220,12 +1286,14 @@
             },
             // Layer drawn on canvas map tiles: thousands of shapes pan as fast as the map itself.
             // draw(ctx, k, x0, y0): k = world-to-pixel scale, x0/y0 = tile origin in pixels
-            createTileLayer(name, opacity, draw) {
+            // order: layers with a higher number are drawn on top
+            createTileLayer(name, order, opacity, draw) {
                 const SIZE = 256;
                 return {
                     tileSize: new google.maps.Size(SIZE, SIZE),
                     maxZoom: 22,
                     name,
+                    order,
                     getTile: (coord, zoom, doc) => {
                         const ratio = Math.min(window.devicePixelRatio || 1, 2);
                         const canvas = doc.createElement('canvas');
@@ -1239,11 +1307,11 @@
                     releaseTile: () => { }
                 };
             },
-            showTileLayer(layer, state, atBottom) {
+            showTileLayer(layer, state) {
                 const overlays = this.map.overlayMapTypes;
                 const index = overlays.getArray().indexOf(layer);
                 if (index >= 0) overlays.removeAt(index);
-                if (state) atBottom ? overlays.insertAt(0, layer) : overlays.push(layer);
+                if (state) overlays.insertAt(overlays.getArray().filter(l => l.order < layer.order).length, layer);
             },
             async loadBusStops() {
                 try {
@@ -1260,7 +1328,7 @@
                         const [x, y] = this.toWorld([lng, lat]);
                         stops.push({ lat, lng, x, y, name: r.stop_name, code: r.stop_code, lea, expanded });
                     });
-                    const layer = this.createTileLayer('Bus stops', 0.9, (ctx, k, x0, y0, size) => {
+                    const layer = this.createTileLayer('Bus stops', 2, 0.9, (ctx, k, x0, y0, size) => {
                         stops.forEach(s => {
                             if (!this.stopShown(s)) return;
                             const x = s.x * k - x0, y = s.y * k - y0;
@@ -1289,7 +1357,7 @@
                     });
                     this.map.addListener('mousemove', (e) => {
                         if (Measure.active) return;
-                        const cursor = this.stopAt(e.latLng) ? 'pointer' : null;
+                        const cursor = this.stopAt(e.latLng) || this.placeAt(e.latLng) ? 'pointer' : null;
                         if (cursor === this.busStops.cursor) return;
                         this.busStops.cursor = cursor;
                         this.map.setOptions({ draggableCursor: cursor });
@@ -1333,7 +1401,7 @@
                         };
                     });
                     items.sort((a, b) => a.dark - b.dark); // dark areas last, so their white borders stay on top
-                    const layer = this.createTileLayer('Population density', 0.6, (ctx, k, x0, y0, size) => {
+                    const layer = this.createTileLayer('Population density', 0, 0.6, (ctx, k, x0, y0, size) => {
                         // thinner when zoomed out, or the borders hide the colours
                         const width = k < 2 ** 13 ? 0.25 : k < 2 ** 14 ? 0.6 : 1;
                         ctx.lineJoin = 'round';
@@ -1404,10 +1472,288 @@
                     console.error('Population density loading error:', error);
                 }
             },
+            // ---- Schools, colleges, hospitals and cycle lanes: plus shops and the official shopping centres ----
+            places: null,
+            placesVisible: { shops: true, centres: true, school: true, college: true, hospital: true, cycle: true },
+            async loadPlaces() {
+                try {
+                    const [placeData, cycleData, shopData, centreData] = await Promise.all(
+                        [AppConfig.PLACES_URL, AppConfig.CYCLE_URL, AppConfig.SHOPS_URL, AppConfig.CENTRES_URL].map(async url => (await fetch(url)).json()));
+                    const places = placeData.places.map(p => {
+                        const [x, y] = this.toWorld([p.lng, p.lat]);
+                        return { ...p, x, y };
+                    });
+                    const lanes = cycleData.features.map(f => {
+                        const pts = f.geometry.coordinates.map(p => this.toWorld(p));
+                        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+                        return { type: f.properties.type, pts, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+                    });
+                    const centres = centreData.features.map(f => {
+                        const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
+                        return { ...f.properties, polys, rings: polys.flat().map(r => r.map(p => this.toWorld(p))) };
+                    });
+                    const shops = shopData.shops.map(s => {
+                        const [x, y] = this.toWorld([s.lng, s.lat]);
+                        return { ...s, x, y, label: AppConfig.SHOP_TYPES[s.type], name: s.name || AppConfig.SHOP_TYPES[s.type] };
+                    });
+                    const layers = {};
+                    layers.centres = this.createTileLayer('Shopping centres', 0.5, 0.75, (ctx, k, x0, y0) => {
+                        ctx.fillStyle = ctx.strokeStyle = AppConfig.CENTRES_COLOR;
+                        ctx.lineWidth = 2.5; // keeps the small centres visible on the whole-city view
+                        ctx.lineJoin = 'round';
+                        centres.forEach(c => {
+                            ctx.beginPath();
+                            c.rings.forEach(r => {
+                                r.forEach(([x, y], i) => i ? ctx.lineTo(x * k - x0, y * k - y0) : ctx.moveTo(x * k - x0, y * k - y0));
+                                ctx.closePath();
+                            });
+                            ctx.globalAlpha = c.type === 'City centre' ? 0.15 : 0.5;
+                            ctx.fill('evenodd');
+                            ctx.globalAlpha = 1;
+                            ctx.stroke();
+                        });
+                    });
+                    layers.shops = this.createTileLayer('Shops', 2.5, 1, (ctx, k, x0, y0, size) => {
+                        shops.forEach(s => {
+                            const x = s.x * k - x0, y = s.y * k - y0, r = (s.type === 'convenience' ? 3 : 4.5) * (k < 2 ** 13 ? 0.75 : 1);
+                            if (x < -8 || y < -8 || x > size + 8 || y > size + 8) return;
+                            ctx.beginPath();
+                            ctx.arc(x, y, r, 0, 2 * Math.PI);
+                            ctx.fillStyle = AppConfig.SHOPS_COLOR;
+                            ctx.fill();
+                            ctx.strokeStyle = '#ffffff';
+                            ctx.lineWidth = 1.2;
+                            ctx.stroke();
+                        });
+                    });
+                    Object.entries(AppConfig.PLACE_TYPES).forEach(([type, t]) => {
+                        layers[type] = this.createTileLayer(t.name, 2.7, 1, (ctx, k, x0, y0, size) => {
+                            const r = k < 2 ** 13 ? 5.5 : 8;
+                            ctx.font = `bold ${k < 2 ** 13 ? 8 : 11}px Arial, sans-serif`;
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            places.filter(p => p.type === type).forEach(p => {
+                                const x = p.x * k - x0, y = p.y * k - y0;
+                                if (x < -10 || y < -10 || x > size + 10 || y > size + 10) return;
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillRect(x - r - 1.5, y - r - 1.5, 2 * r + 3, 2 * r + 3);
+                                ctx.fillStyle = t.color;
+                                ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillText(t.letter, x, y + 0.5);
+                            });
+                        });
+                    });
+                    layers.cycle = this.createTileLayer('Cycle lanes', 1.5, 0.95, (ctx, k, x0, y0, size) => {
+                        const w = k < 2 ** 13 ? 2 : k < 2 ** 15 ? 3 : 4;
+                        ctx.lineJoin = 'round';
+                        lanes.forEach(l => {
+                            if (l.box[2] * k < x0 - 8 || l.box[0] * k > x0 + size + 8 || l.box[3] * k < y0 - 8 || l.box[1] * k > y0 + size + 8) return;
+                            ctx.beginPath();
+                            l.pts.forEach(([x, y], i) => i ? ctx.lineTo(x * k - x0, y * k - y0) : ctx.moveTo(x * k - x0, y * k - y0));
+                            ctx.setLineDash([]);
+                            ctx.strokeStyle = '#ffffff';
+                            ctx.lineWidth = w + 2;
+                            ctx.stroke();
+                            ctx.setLineDash(l.type === 'lane' ? [w * 2, w * 1.5] : []); // dashed = painted lane on the road
+                            ctx.strokeStyle = AppConfig.CYCLE_COLOR;
+                            ctx.lineWidth = w;
+                            ctx.stroke();
+                        });
+                    });
+                    const points = places.map(p => ({ ...p, layer: p.type, label: AppConfig.PLACE_TYPES[p.type].label }))
+                        .concat(shops.map(s => ({ ...s, layer: 'shops' })));
+                    const info = new google.maps.InfoWindow({ maxWidth: 300 });
+                    this.places = { points, centres, layers, info };
+                    this.map.addListener('click', (e) => {
+                        if (Measure.active || this.stopAt(e.latLng)) return;
+                        const place = this.placeAt(e.latLng);
+                        if (!place) return;
+                        const div = document.createElement('div');
+                        div.style.font = '13px/1.45 Arial,sans-serif';
+                        const b = document.createElement('b');
+                        b.textContent = place.name;
+                        div.append(b, document.createElement('br'), place.label);
+                        info.setContent(div);
+                        info.setPosition(place.lat ? { lat: place.lat, lng: place.lng } : e.latLng);
+                        info.open(this.map);
+                    });
+                    const counts = { shops: shops.length, centres: centres.length };
+                    places.forEach(p => { counts[p.type] = (counts[p.type] || 0) + 1; });
+                    Object.entries(counts).forEach(([key, n]) => {
+                        const el = document.getElementById('places-count-' + key);
+                        if (el) el.textContent = ` (${n})`;
+                    });
+                    Object.keys(this.placesVisible).forEach(key => this.setPlacesVisible(key, this.placesVisible[key]));
+                } catch (error) {
+                    console.error('Places loading error:', error);
+                }
+            },
+            // the shop, school, college or hospital under the cursor, else the shopping centre
+            placeAt(latLng) {
+                if (!this.places) return null;
+                const lng = latLng.lng(), lat = latLng.lat(), k = 2 ** this.map.getZoom(), [x, y] = this.toWorld([lng, lat]);
+                let best = null, bestDist = 10; // px
+                this.places.points.forEach(p => {
+                    const d = Math.max(Math.abs(p.x - x), Math.abs(p.y - y)) * k;
+                    if (d < bestDist && this.placesVisible[p.layer]) { best = p; bestDist = d; }
+                });
+                if (best || !this.placesVisible.centres) return best;
+                // the city centre covers too much of the map to answer every click
+                const centre = this.places.centres.find(c => c.type !== 'City centre' && this.pointInArea(lng, lat, c));
+                return centre ? { name: centre.area, label: centre.type + ', City Development Plan' } : null;
+            },
+            setPlacesVisible(key, state) {
+                this.placesVisible[key] = state;
+                if (!this.places) return;
+                this.showTileLayer(this.places.layers[key], state);
+                if (!state) this.places.info.close();
+            },
+            createPlacesSection() {
+                const box = document.createElement('div');
+                const T = AppConfig.PLACE_TYPES;
+                [
+                    ['shops', 'Shops', AppConfig.SHOPS_COLOR, 'Supermarkets, convenience shops and malls.'],
+                    ['centres', 'Shopping Centres', AppConfig.CENTRES_COLOR, 'City, town, district and local centres in the City Development Plan 2022–2028.'],
+                    ...Object.keys(T).map(type => [type, T[type].name, T[type].color]),
+                    ['cycle', 'Cycle Lanes', AppConfig.CYCLE_COLOR, 'Solid: separate track or path. Dashed: painted lane on the road.']
+                ].forEach(([key, name, color, text]) => {
+                    const toggle = this.createToggle(name, this.placesVisible[key], color, state => this.setPlacesVisible(key, state));
+                    const count = document.createElement('span');
+                    count.id = 'places-count-' + key;
+                    toggle.querySelector('.toggle-name').appendChild(count);
+                    if (text) {
+                        const note = document.createElement('div');
+                        note.className = 'toggle-note';
+                        note.textContent = text;
+                        toggle.appendChild(note);
+                    }
+                    box.appendChild(toggle);
+                });
+                const source = document.createElement('div');
+                source.className = 'places-source';
+                source.innerHTML = 'Shopping centres: <a href="https://data.corkcity.ie/" target="_blank" rel="noopener">Cork City Council</a> ' +
+                    '(<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY</a>), adapted. ' +
+                    'The rest &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, may be incomplete.';
+                box.appendChild(source);
+                return box;
+            },
+            roadsVisible: { N: true, R: true },
+            async loadRoads() {
+                try {
+                    const geojson = await (await fetch(AppConfig.ROADS_URL)).json();
+                    const lines = geojson.features.flatMap(f => f.geometry.coordinates.map(c => {
+                        const pts = c.map(p => this.toWorld(p));
+                        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+                        return { ...f.properties, pts, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+                    }));
+                    lines.sort((a, b) => (a.type === 'N') - (b.type === 'N')); // national roads on top
+                    const roads = this.createTileLayer('Roads', 1, 0.85, (ctx, k, x0, y0, size) => {
+                        const zoom = Math.log2(k);
+                        const width = zoom < 12 ? 3 : zoom < 14 ? 4.5 : zoom < 16 ? 6 : 8;
+                        const shown = lines.filter(l => this.roadsVisible[l.type] &&
+                            l.box[2] * k > x0 - 12 && l.box[0] * k < x0 + size + 12 && l.box[3] * k > y0 - 12 && l.box[1] * k < y0 + size + 12);
+                        ctx.lineJoin = ctx.lineCap = 'round';
+                        [true, false].forEach(casing => shown.forEach(l => {
+                            ctx.beginPath();
+                            l.pts.forEach(([x, y], i) => i ? ctx.lineTo(x * k - x0, y * k - y0) : ctx.moveTo(x * k - x0, y * k - y0));
+                            const w = width * (l.type === 'N' ? 1.25 : 0.85) * (l.link ? 0.6 : 1);
+                            ctx.strokeStyle = casing ? '#ffffff' : AppConfig.ROAD_COLORS[l.type];
+                            ctx.lineWidth = casing ? w + 2.5 : w;
+                            ctx.stroke();
+                        }));
+                    });
+                    const cache = {};
+                    const labels = this.createTileLayer('Road numbers', 3, 1, (ctx, k, x0, y0, size) => {
+                        const zoom = Math.min(Math.round(Math.log2(k)), 19);
+                        const key = zoom + (this.roadsVisible.N ? 'N' : '') + (this.roadsVisible.R ? 'R' : '') + this.areaSet;
+                        cache[key] = cache[key] || this.placeRoadLabels(lines, zoom);
+                        ctx.font = 'bold 12px Arial, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        cache[key].forEach(l => {
+                            const x = l.x * k - x0, y = l.y * k - y0;
+                            if (x < -30 || y < -15 || x > size + 30 || y > size + 15) return;
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(x - l.w / 2 - 1.5, y - 9.5, l.w + 3, 19);
+                            ctx.fillStyle = AppConfig.ROAD_COLORS[l.type];
+                            ctx.fillRect(x - l.w / 2, y - 8, l.w, 16);
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillText(l.ref, x, y + 0.5);
+                        });
+                    });
+                    this.roads = { roads, labels };
+                    this.drawRoads();
+                } catch (error) {
+                    console.error('Roads loading error:', error);
+                }
+            },
+            // Road numbers for one zoom level: repeated along each road, clear of each other and of the markers
+            placeRoadLabels(lines, zoom) {
+                const k = 2 ** zoom, GAP = 260, STEP = zoom < 16 ? 20 : 80;
+                const taken = this.data.allMarkers.map(m => {
+                    const p = m.getPosition(), [x, y] = this.toWorld([p.lng(), p.lat()]);
+                    return { x: x * k, y: y * k, w: 22, h: 22 };
+                });
+                // the area borders are drawn above the tiles and would cross the numbers out
+                const CELL = 12, borders = new Set();
+                const cell = (x, y) => Math.floor(x / CELL) + ',' + Math.floor(y / CELL);
+                this.areas.filter(a => a.feature.getProperty('set') === this.areaSet).forEach(a => a.polys.flat().forEach(ring => {
+                    const pts = ring.map(p => this.toWorld(p));
+                    for (let i = 1; i < pts.length; i++) {
+                        const ax = pts[i - 1][0] * k, ay = pts[i - 1][1] * k, dx = pts[i][0] * k - ax, dy = pts[i][1] * k - ay;
+                        const n = Math.ceil(Math.hypot(dx, dy) / 6);
+                        for (let j = 0; j <= n; j++) borders.add(cell(ax + dx * j / (n || 1), ay + dy * j / (n || 1)));
+                    }
+                }));
+                const onBorder = (x, y, w) => {
+                    for (let cx = x - w / 2; cx < x + w / 2 + CELL; cx += CELL)
+                        for (let cy = y - 8; cy < y + 8 + CELL; cy += CELL)
+                            if (borders.has(cell(Math.min(cx, x + w / 2), Math.min(cy, y + 8)))) return true;
+                    return false;
+                };
+                const placed = [], byRef = {};
+                const roads = lines.filter(l => !l.link && this.roadsVisible[l.type]);
+                const tryPlace = (l, x, y, avoidBorders) => {
+                    const own = byRef[l.ref] = byRef[l.ref] || [];
+                    if (own.some(p => Math.hypot(p.x - x, p.y - y) < GAP)) return;
+                    const w = l.ref.length * 7.5 + 8;
+                    if (taken.some(t => Math.abs(t.x - x) < (t.w + w) / 2 + 3 && Math.abs(t.y - y) < (t.h + 16) / 2 + 3)) return;
+                    if (avoidBorders && onBorder(x, y, w)) return;
+                    const box = { x, y, w, h: 16 };
+                    taken.push(box);
+                    own.push(box);
+                    placed.push({ ref: l.ref, type: l.type, x: x / k, y: y / k, w });
+                };
+                const ordered = [...roads].sort((a, b) => (b.type === 'N') - (a.type === 'N'));
+                [true, false].forEach(avoidBorders => ordered.forEach(l => {
+                    let left = STEP / 2;
+                    for (let i = 1; i < l.pts.length; i++) {
+                        const ax = l.pts[i - 1][0] * k, ay = l.pts[i - 1][1] * k;
+                        const dx = l.pts[i][0] * k - ax, dy = l.pts[i][1] * k - ay, len = Math.hypot(dx, dy);
+                        while (left <= len && len) {
+                            tryPlace(l, ax + dx * left / len, ay + dy * left / len, avoidBorders);
+                            left += STEP;
+                        }
+                        left -= len;
+                    }
+                }));
+                return placed;
+            },
+            drawRoads() {
+                if (!this.roads) return;
+                const any = this.roadsVisible.N || this.roadsVisible.R;
+                this.showTileLayer(this.roads.roads, any);
+                this.showTileLayer(this.roads.labels, any);
+            },
+            setRoadsVisible(type, state) {
+                this.roadsVisible[type] = state;
+                this.drawRoads();
+            },
             setDensityVisible(state) {
                 this.densityVisible = state;
                 if (!this.density) return;
-                this.showTileLayer(this.density.layer, state, true);
+                this.showTileLayer(this.density.layer, state);
                 this.density.clear();
                 this.updateClickableIcons();
                 this.density.legend.style.display = state ? '' : 'none';
@@ -1461,6 +1807,7 @@
                 this.map.data.revertStyle();
                 this.applyAreaStyle();
                 this.applyBusStopStyle();
+                this.drawRoads(); // numbers move away from the borders now shown
                 if (this.busStops) this.busStops.info.close();
                 if (this.areaTooltip) this.areaTooltip.style.display = 'none';
             },
