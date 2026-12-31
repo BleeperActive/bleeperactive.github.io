@@ -838,6 +838,7 @@
             BUS_STOPS_URL: 'Bus_Stops.csv',
             DENSITY_URL: 'Cork_Population_Density.geojson',
             ROADS_URL: 'Cork_Roads.geojson',
+            ROADS_OVERVIEW_URL: 'Cork_Roads_Overview.geojson', // one line per road
             SHOPS_URL: 'Cork_Shops.json',
             CENTRES_URL: 'Cork_Centres.geojson',
             PLACES_URL: 'Cork_Places.json',
@@ -1102,6 +1103,9 @@
                 );
                 filtersEl.appendChild(
                     this.createToggle('Regional Roads (R)', true, AppConfig.ROAD_COLORS.R, (state) => this.setRoadsVisible('R', state))
+                );
+                filtersEl.appendChild(
+                    this.createToggle('Road Names', true, '', (state) => this.setRoadNamesVisible(state))
                 );
                 const roadSource = document.createElement('div');
                 roadSource.style.cssText = 'font-size:11px;color:#666;';
@@ -1639,25 +1643,28 @@
                 return box;
             },
             roadsVisible: { N: true, R: true },
+            roadNamesVisible: true,
             async loadRoads() {
                 try {
-                    const geojson = await (await fetch(AppConfig.ROADS_URL)).json();
-                    const lines = geojson.features.flatMap(f => f.geometry.coordinates.map(c => {
+                    const [full, overview] = await Promise.all(
+                        [AppConfig.ROADS_URL, AppConfig.ROADS_OVERVIEW_URL].map(async url => (await fetch(url)).json()));
+                    const toLines = geojson => geojson.features.flatMap(f => f.geometry.coordinates.map(c => {
                         const pts = c.map(p => this.toWorld(p));
                         const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
                         return { ...f.properties, pts, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
-                    }));
-                    lines.sort((a, b) => (a.type === 'N') - (b.type === 'N')); // national roads on top
+                    })).sort((a, b) => (a.type === 'N') - (b.type === 'N')); // national roads on top
+                    const lines = toLines(full), overviewLines = toLines(overview);
                     const roads = this.createTileLayer('Roads', 1, 0.85, (ctx, k, x0, y0, size) => {
                         const zoom = Math.log2(k);
                         const width = zoom < 12 ? 3 : zoom < 14 ? 4.5 : zoom < 16 ? 6 : 8;
-                        const shown = lines.filter(l => this.roadsVisible[l.type] &&
+                        // zoomed out, the two sides of a dual carriageway would merge into one thick line
+                        const shown = (zoom < 15 ? overviewLines : lines).filter(l => this.roadsVisible[l.type] &&
                             l.box[2] * k > x0 - 12 && l.box[0] * k < x0 + size + 12 && l.box[3] * k > y0 - 12 && l.box[1] * k < y0 + size + 12);
                         ctx.lineJoin = ctx.lineCap = 'round';
                         [true, false].forEach(casing => shown.forEach(l => {
                             ctx.beginPath();
                             l.pts.forEach(([x, y], i) => i ? ctx.lineTo(x * k - x0, y * k - y0) : ctx.moveTo(x * k - x0, y * k - y0));
-                            const w = width * (l.type === 'N' ? 1.25 : 0.85) * (l.link ? 0.6 : 1);
+                            const w = width * 0.85 * (l.link ? 0.6 : 1); // N and R roads have the same thickness
                             ctx.strokeStyle = casing ? '#ffffff' : AppConfig.ROAD_COLORS[l.type];
                             ctx.lineWidth = casing ? w + 2.5 : w;
                             ctx.stroke();
@@ -1744,7 +1751,15 @@
                 if (!this.roads) return;
                 const any = this.roadsVisible.N || this.roadsVisible.R;
                 this.showTileLayer(this.roads.roads, any);
-                this.showTileLayer(this.roads.labels, any);
+                this.showTileLayer(this.roads.labels, any && this.roadNamesVisible);
+            },
+            // hides our road numbers and Google's own number signs, the lines stay
+            setRoadNamesVisible(state) {
+                this.roadNamesVisible = state;
+                this.map.setOptions({
+                    styles: state ? [] : [{ featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] }]
+                });
+                this.drawRoads();
             },
             setRoadsVisible(type, state) {
                 this.roadsVisible[type] = state;
