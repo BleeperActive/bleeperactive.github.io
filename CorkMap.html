@@ -833,10 +833,13 @@
             CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSaMNtUXxIZZxqyOs3QbsOKnjgM16utBgAPemCTd8nnZl8VkOOWWjPFgov4bNSCpEQbBW7tZLRIko2O/pub?gid=1487549371&single=true&output=csv",
             HOUSEFRONT_CSV_URL: null,
             GROUP_COLUMN: 'group',
+            // the only filters switched on when the map opens
+            GROUPS_ON_AT_START: ['Existing', 'Expansion', 'Expansion - no capex'],
             AREAS_URL: 'Cork_Areas.geojson',
             EXPANDED_AREA_URL: 'Cork_Expanded_Area.geojson',
             BUS_STOPS_URL: 'Bus_Stops.csv',
             DENSITY_URL: 'Cork_Population_Density.geojson',
+            NEIGHBOURHOODS_URL: 'Cork_Neighbourhoods.geojson',
             ROADS_URL: 'Cork_Roads.geojson',
             ROADS_OVERVIEW_URL: 'Cork_Roads_Overview.geojson', // one line per road
             SHOPS_URL: 'Cork_Shops.json',
@@ -860,6 +863,14 @@
                 { max: 5400, color: '#41b6c4', label: '3,700 – 5,400' },
                 { max: 7600, color: '#2c7fb8', label: '5,400 – 7,600' },
                 { max: Infinity, color: '#253494', label: '7,600 and over' }
+            ],
+            // % of the city population, same classes and colours as the Neighbourhood Profiles Hub of Cork City Council
+            NEIGHBOURHOOD_CLASSES: [
+                { max: 1, color: '#ffffcc', label: '0.2% – 1%' },
+                { max: 2, color: '#a1dab4', label: '1% – 2%' },
+                { max: 3, color: '#41b6c4', label: '2% – 3%' },
+                { max: 5, color: '#2c7fb8', label: '3% – 5%' },
+                { max: Infinity, color: '#253494', label: 'Over 5%' }
             ],
             DEFAULT_CENTER: { lat: 51.8985, lng: -8.4756 },
             CLUSTER_CONFIG: {
@@ -920,6 +931,7 @@
                     await this.loadAreas();
                     await this.loadBusStops();
                     await this.loadDensity();
+                    await this.loadNeighbourhoods();
                     await this.loadPlaces();
                     await this.loadRoads();
                 } catch (error) {
@@ -1038,7 +1050,7 @@
                     color: GROUP_COLORS[i % GROUP_COLORS.length]
                 }));
                 this.data.availableGroups.forEach(g => {
-                    this.data.groupStates[g.group] = true;
+                    this.data.groupStates[g.group] = AppConfig.GROUPS_ON_AT_START.includes(g.group.trim());
                 });
             },
             createFilterToggles() {
@@ -1056,7 +1068,7 @@
                     .forEach(g => {
                         const color = filterGroupOptions[g.group] ? filterGroupOptions[g.group].color : "#4285f4";
                         filtersEl.appendChild(
-                            this.createToggle(g.group, true, color, (state) => this.handleToggle(state, g.group))
+                            this.createToggle(g.group, this.data.groupStates[g.group], color, (state) => this.handleToggle(state, g.group))
                         );
                     });
 
@@ -1080,7 +1092,7 @@
                 );
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(
-                    this.createToggle('Areas (hover to count)', true, '', (state) => this.setAreaSet('lea', state))
+                    this.createToggle('Areas (hover to count)', false, '', (state) => this.setAreaSet('lea', state))
                 );
                 filtersEl.appendChild(
                     this.createToggle('Expanded Area (hover to count)', false, '', (state) => this.setAreaSet('expanded', state))
@@ -1096,17 +1108,22 @@
                 filtersEl.appendChild(
                     this.createToggle('Population Density', false, '#2c7fb8', (state) => this.setDensityVisible(state))
                 );
+                const densityInput = filtersEl.lastChild.querySelector('input');
+                filtersEl.appendChild(
+                    this.createToggle('Population by Neighbourhood (%)', false, '#253494', (state) => this.setNeighbourhoodsVisible(state))
+                );
+                this.populationToggles = { density: densityInput, neighbourhoods: filtersEl.lastChild.querySelector('input') };
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(this.createPlacesSection());
                 filtersEl.appendChild(document.createElement('hr'));
                 filtersEl.appendChild(
-                    this.createToggle('National Roads (N)', true, AppConfig.ROAD_COLORS.N, (state) => this.setRoadsVisible('N', state))
+                    this.createToggle('National Roads (N)', false, AppConfig.ROAD_COLORS.N, (state) => this.setRoadsVisible('N', state))
                 );
                 filtersEl.appendChild(
-                    this.createToggle('Regional Roads (R)', true, AppConfig.ROAD_COLORS.R, (state) => this.setRoadsVisible('R', state))
+                    this.createToggle('Regional Roads (R)', false, AppConfig.ROAD_COLORS.R, (state) => this.setRoadsVisible('R', state))
                 );
                 filtersEl.appendChild(
-                    this.createToggle('Road Names', true, '', (state) => this.setRoadNamesVisible(state))
+                    this.createToggle('Road Names', false, '', (state) => this.setRoadNamesVisible(state))
                 );
                 const roadSource = document.createElement('div');
                 roadSource.style.cssText = 'font-size:11px;color:#666;';
@@ -1233,8 +1250,10 @@
             },
             busStopsVisible: false, // start with the new layers easy to read
             densityVisible: false,
+            neighbourhoodsVisible: false,
+            populationToggles: {},
             areas: [],
-            areaSet: 'lea',
+            areaSet: null, // 'lea' or 'expanded' when switched on
             areaToggles: {},
             areaTooltip: null,
             async loadAreas() {
@@ -1389,6 +1408,51 @@
             densityClass(value) {
                 return AppConfig.DENSITY_CLASSES.find(c => value < c.max);
             },
+            // one map control for both legends, so the visible one always sits at the top
+            populationLegendBox() {
+                if (!this.legendBox) {
+                    this.legendBox = document.createElement('div');
+                    this.map.controls[google.maps.ControlPosition.RIGHT_TOP].push(this.legendBox);
+                }
+                return this.legendBox;
+            },
+            // outline and tooltip for the population shape under the cursor; returns a function that hides them
+            addPopulationHover(items, isOn, html) {
+                const tip = this.areaTooltip;
+                const outline = new google.maps.Polygon({
+                    clickable: false, fillOpacity: 0, strokeColor: '#111111', strokeWeight: 2.5, zIndex: 2
+                });
+                let current = null, dragging = false;
+                const clear = () => {
+                    if (!current) return;
+                    current = null;
+                    outline.setMap(null);
+                    if (tip) tip.style.display = 'none';
+                };
+                this.map.addListener('dragstart', () => { dragging = true; clear(); });
+                this.map.addListener('dragend', () => { dragging = false; });
+                this.map.addListener('zoom_changed', clear);
+                this.map.addListener('mouseout', clear);
+                this.map.addListener('mousemove', (e) => {
+                    if (!isOn() || dragging || Measure.active) return;
+                    const lng = e.latLng.lng(), lat = e.latLng.lat();
+                    const inside = it => lng >= it.geoBox[0] && lng <= it.geoBox[2] && lat >= it.geoBox[1] && lat <= it.geoBox[3] &&
+                        this.pointInArea(lng, lat, it);
+                    const hit = current && inside(current) ? current : items.find(inside);
+                    if (!hit) return clear();
+                    if (hit !== current) {
+                        current = hit;
+                        outline.setPaths(hit.polys.flat().map(r => r.map(p => ({ lng: p[0], lat: p[1] }))));
+                        outline.setMap(this.map);
+                        if (tip) {
+                            tip.innerHTML = html(hit.props, e.latLng);
+                            tip.style.display = 'block';
+                        }
+                    }
+                    this.moveAreaTooltip(e.domEvent);
+                });
+                return clear;
+            },
             async loadDensity() {
                 try {
                     const geojson = await (await fetch(AppConfig.DENSITY_URL)).json();
@@ -1425,39 +1489,7 @@
                         });
                     });
 
-                    const tip = this.areaTooltip;
-                    const outline = new google.maps.Polygon({
-                        clickable: false, fillOpacity: 0, strokeColor: '#111111', strokeWeight: 2.5, zIndex: 2
-                    });
-                    let current = null, dragging = false;
-                    const clear = () => {
-                        if (!current) return;
-                        current = null;
-                        outline.setMap(null);
-                        if (tip) tip.style.display = 'none';
-                    };
-                    this.map.addListener('dragstart', () => { dragging = true; clear(); });
-                    this.map.addListener('dragend', () => { dragging = false; });
-                    this.map.addListener('zoom_changed', clear);
-                    this.map.addListener('mouseout', clear);
-                    this.map.addListener('mousemove', (e) => {
-                        if (!this.densityVisible || dragging || Measure.active) return;
-                        const lng = e.latLng.lng(), lat = e.latLng.lat();
-                        const inside = it => lng >= it.geoBox[0] && lng <= it.geoBox[2] && lat >= it.geoBox[1] && lat <= it.geoBox[3] &&
-                            this.pointInArea(lng, lat, it);
-                        const hit = current && inside(current) ? current : items.find(inside);
-                        if (!hit) return clear();
-                        if (hit !== current) {
-                            current = hit;
-                            outline.setPaths(hit.polys.flat().map(r => r.map(p => ({ lng: p[0], lat: p[1] }))));
-                            outline.setMap(this.map);
-                            if (tip) {
-                                tip.innerHTML = this.densityTooltipHtml(hit.props, e.latLng);
-                                tip.style.display = 'block';
-                            }
-                        }
-                        this.moveAreaTooltip(e.domEvent);
-                    });
+                    const clear = this.addPopulationHover(items, () => this.densityVisible, (props, latLng) => this.densityTooltipHtml(props, latLng));
 
                     const legend = document.createElement('div');
                     legend.id = 'density-legend';
@@ -1469,7 +1501,7 @@
                             `<div style="display:flex;align-items:center;"><span style="width:18px;height:14px;margin-right:8px;background:${c.color};border:1px solid rgba(0,0,0,.25);"></span>${c.label}</div>`
                         ).join('') +
                         '<div style="font-size:11px;color:#666;margin-top:6px;">Source: <a href="https://www.cso.ie/en/census/census2022/census2022smallareapopulationstatistics/" target="_blank" rel="noopener" style="color:#666;">CSO</a>, Tailte Éireann (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#666;">CC BY 4.0</a>)</div>';
-                    this.map.controls[google.maps.ControlPosition.RIGHT_TOP].push(legend);
+                    this.populationLegendBox().appendChild(legend);
 
                     this.density = { layer, legend, items, clear };
                     this.setDensityVisible(this.densityVisible !== false);
@@ -1477,9 +1509,96 @@
                     console.error('Population density loading error:', error);
                 }
             },
+            // ---- Share of the city population in each of the 44 council neighbourhoods, with the % written on the shape ----
+            async loadNeighbourhoods() {
+                try {
+                    const geojson = await (await fetch(AppConfig.NEIGHBOURHOODS_URL)).json();
+                    const items = geojson.features.map(f => {
+                        const polys = f.geometry.coordinates;
+                        const rings = polys.flat().map(r => r.map(p => this.toWorld(p)));
+                        const points = rings.flat(), lngLats = polys.flat(2);
+                        const range = (list, i) => list.reduce(([lo, hi], p) => [Math.min(lo, p[i]), Math.max(hi, p[i])], [Infinity, -Infinity]);
+                        const [x0, x1] = range(points, 0), [y0, y1] = range(points, 1);
+                        const [lng0, lng1] = range(lngLats, 0), [lat0, lat1] = range(lngLats, 1);
+                        return {
+                            props: f.properties, polys, rings,
+                            color: AppConfig.NEIGHBOURHOOD_CLASSES.find(c => f.properties.percent <= c.max).color,
+                            labels: f.properties.labels.map(p => this.toWorld(p)), // places for the number, best first
+                            box: [x0, y0, x1, y1],
+                            geoBox: [lng0, lat0, lng1, lat1]
+                        };
+                    });
+                    const shapes = this.createTileLayer('Population by neighbourhood', 0, 0.6, (ctx, k, x0, y0, size) => {
+                        ctx.lineJoin = 'round';
+                        ctx.strokeStyle = '#37474f';
+                        ctx.lineWidth = k < 2 ** 13 ? 0.8 : 1.3;
+                        items.forEach(({ box, rings, color }) => {
+                            if (box[2] * k < x0 - 2 || box[0] * k > x0 + size + 2 || box[3] * k < y0 - 2 || box[1] * k > y0 + size + 2) return;
+                            ctx.beginPath();
+                            rings.forEach(r => {
+                                r.forEach(([x, y], i) => i ? ctx.lineTo(x * k - x0, y * k - y0) : ctx.moveTo(x * k - x0, y * k - y0));
+                                ctx.closePath();
+                            });
+                            ctx.fillStyle = color;
+                            ctx.fill('evenodd');
+                            ctx.stroke();
+                        });
+                    });
+                    // a layer of its own, so the numbers stay on top of roads, shops and the other layers
+                    // for each zoom: the first place where the number is clear of the markers
+                    const cache = {};
+                    const placeLabels = k => {
+                        const markers = this.data.allMarkers.filter(m => m.groupValue).map(m => {
+                            const p = m.getPosition(), [x, y] = this.toWorld([p.lng(), p.lat()]);
+                            return { x: x * k, y: y * k };
+                        });
+                        return items.map(({ labels, props }) => {
+                            // px by which the nearest marker (radius 11) misses a number of about 40 x 14
+                            const gap = ([x, y]) => markers.reduce((g, m) =>
+                                Math.min(g, Math.max(Math.abs(m.x - x * k) - 31, Math.abs(m.y - y * k) - 18)), Infinity);
+                            const free = labels.find(l => gap(l) >= 0);
+                            return { text: props.percent + '%', at: free || labels.reduce((a, b) => gap(b) > gap(a) ? b : a) };
+                        });
+                    };
+                    const labels = this.createTileLayer('Population by neighbourhood, %', 4, 1, (ctx, k, x0, y0, size) => {
+                        ctx.font = `bold ${k < 2 ** 12 ? 10 : k < 2 ** 13 ? 12 : 14}px Arial, sans-serif`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.lineJoin = 'round';
+                        ctx.lineWidth = 3;
+                        ctx.strokeStyle = 'rgba(255,255,255,.85)'; // keeps the red readable on the dark shapes
+                        ctx.fillStyle = '#e30613';
+                        cache[k] = cache[k] || placeLabels(k);
+                        cache[k].forEach(({ text, at }) => {
+                            const x = at[0] * k - x0, y = at[1] * k - y0;
+                            if (x < -30 || y < -15 || x > size + 30 || y > size + 15) return;
+                            ctx.strokeText(text, x, y);
+                            ctx.fillText(text, x, y);
+                        });
+                    });
+                    const clear = this.addPopulationHover(items, () => this.neighbourhoodsVisible, (props, latLng) => this.neighbourhoodTooltipHtml(props, latLng));
+
+                    const legend = document.createElement('div');
+                    legend.id = 'neighbourhoods-legend';
+                    legend.style.cssText = 'margin:10px;padding:10px 12px;background:rgba(255,255,255,.95);border-radius:8px;' +
+                        'box-shadow:0 2px 10px rgba(0,0,0,.15);font:13px/1.5 Arial,sans-serif;color:#333;';
+                    legend.innerHTML = '<div style="font-weight:bold;">Population by neighbourhood</div>' +
+                        '<div style="font-size:12px;color:#666;margin-bottom:6px;">% of the city population, 2022</div>' +
+                        [...AppConfig.NEIGHBOURHOOD_CLASSES].reverse().map(c =>
+                            `<div style="display:flex;align-items:center;"><span style="width:18px;height:14px;margin-right:8px;background:${c.color};border:1px solid rgba(0,0,0,.25);"></span>${c.label}</div>`
+                        ).join('') +
+                        '<div style="font-size:11px;color:#666;margin-top:6px;">Source: <a href="https://experience.arcgis.com/experience/a1a514971ced4c2292305956dcccdfcb/page/City-Comparison" target="_blank" rel="noopener" style="color:#666;">Cork City Council</a></div>';
+                    this.populationLegendBox().appendChild(legend);
+
+                    this.neighbourhoods = { shapes, labels, legend, items, clear };
+                    this.setNeighbourhoodsVisible(this.neighbourhoodsVisible);
+                } catch (error) {
+                    console.error('Population by neighbourhood loading error:', error);
+                }
+            },
             // ---- Schools, colleges, hospitals and cycle lanes: plus shops and the official shopping centres ----
             places: null,
-            placesVisible: { shops: true, centres: true, school: true, college: true, hospital: true, cycle: true },
+            placesVisible: { shops: false, centres: false, school: false, college: false, hospital: false, cycle: false },
             async loadPlaces() {
                 try {
                     const [placeData, cycleData, shopData, centreData] = await Promise.all(
@@ -1643,8 +1762,8 @@
                 box.appendChild(source);
                 return box;
             },
-            roadsVisible: { N: true, R: true },
-            roadNamesVisible: true,
+            roadsVisible: { N: false, R: false },
+            roadNamesVisible: false,
             async loadRoads() {
                 try {
                     const [full, overview] = await Promise.all(
@@ -1769,7 +1888,43 @@
                 this.roadsVisible[type] = state;
                 this.drawRoads();
             },
+            // the two population layers colour the same ground, so switching one on switches the other off
+            switchOffOtherPopulation(other, setter) {
+                const input = this.populationToggles[other];
+                if (input) input.checked = false;
+                this[setter](false);
+            },
+            setNeighbourhoodsVisible(state) {
+                if (state && this.densityVisible) this.switchOffOtherPopulation('density', 'setDensityVisible');
+                this.neighbourhoodsVisible = state;
+                if (!this.neighbourhoods) return;
+                this.showTileLayer(this.neighbourhoods.shapes, state);
+                this.showTileLayer(this.neighbourhoods.labels, state);
+                this.neighbourhoods.clear();
+                this.neighbourhoods.legend.style.display = state ? '' : 'none';
+                this.updateClickableIcons();
+                if (this.areaTooltip) this.areaTooltip.style.display = 'none';
+                this.map.data.revertStyle();
+                this.applyAreaStyle();
+            },
+            // true while a population layer needs the mouse for its own hover
+            populationHover() {
+                return !!((this.density && this.densityVisible) || (this.neighbourhoods && this.neighbourhoodsVisible));
+            },
+            neighbourhoodTooltipHtml(props, latLng) {
+                return `<div style="font-weight:bold;font-size:14px;margin-bottom:4px;">${props.name}</div>` +
+                    `<div><b>${props.percent}%</b> of the city population</div>` +
+                    `<div>Population: <b>${Number(props.population).toLocaleString('en-IE')}</b></div>` +
+                    this.areaCountHtml(latLng);
+            },
+            // the marker count of the switched-on contour under the cursor
+            areaCountHtml(latLng) {
+                const area = this.areas.find(a => a.feature.getProperty('set') === this.areaSet &&
+                    this.pointInArea(latLng.lng(), latLng.lat(), a));
+                return area ? `<div style="border-top:1px solid #ddd;margin-top:6px;padding-top:6px;">${this.areaTooltipHtml(area.feature)}</div>` : '';
+            },
             setDensityVisible(state) {
+                if (state && this.neighbourhoodsVisible) this.switchOffOtherPopulation('neighbourhoods', 'setNeighbourhoodsVisible');
                 this.densityVisible = state;
                 if (!this.density) return;
                 this.showTileLayer(this.density.layer, state);
@@ -1782,20 +1937,16 @@
             },
             // Google place icons would block the density hover and the measuring clicks
             updateClickableIcons() {
-                this.map.setOptions({ clickableIcons: !(this.density && this.densityVisible) && !Measure.active });
+                this.map.setOptions({ clickableIcons: !this.populationHover() && !Measure.active });
             },
             densityTooltipHtml(props, latLng) {
                 const num = v => Number(v).toLocaleString('en-IE');
                 const title = String(props.ed).toLowerCase().replace(/(^|[\s(.-]|'(?=\S\S))([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
-                let html = `<div style="font-weight:bold;font-size:14px;">${title}</div>` +
+                const html = `<div style="font-weight:bold;font-size:14px;">${title}</div>` +
                     `<div style="font-size:12px;color:#777;margin-bottom:4px;">Small Area ${props.code}</div>` +
                     `<div><b>${num(props.density)}</b> people per km²</div>` +
                     `<div>Population: <b>${num(props.population)}</b></div>`;
-                // keep the marker count of the switched-on contour under the cursor
-                const area = this.areas.find(a => a.feature.getProperty('set') === this.areaSet &&
-                    this.pointInArea(latLng.lng(), latLng.lat(), a));
-                if (area) html += `<div style="border-top:1px solid #ddd;margin-top:6px;padding-top:6px;">${this.areaTooltipHtml(area.feature)}</div>`;
-                return html;
+                return html + this.areaCountHtml(latLng);
             },
             applyBusStopStyle() {
                 if (this.busStops) this.showTileLayer(this.busStops.layer, this.busStopsVisible); // redraw for the chosen contour
@@ -1809,7 +1960,7 @@
             applyAreaStyle() {
                 this.map.data.setStyle(f => ({
                     visible: f.getProperty('set') === this.areaSet,
-                    clickable: !(this.density && this.densityVisible) && !Measure.active, // the density layer or the measuring tool takes the mouse
+                    clickable: !this.populationHover() && !Measure.active, // a population layer or the measuring tool takes the mouse
                     fillColor: '#000000',
                     fillOpacity: 0.03,
                     strokeColor: '#1f2a30',
@@ -2349,6 +2500,7 @@
                 MapApp.map.data.revertStyle();
                 MapApp.applyAreaStyle();
                 if (MapApp.density) MapApp.density.clear();
+                if (MapApp.neighbourhoods) MapApp.neighbourhoods.clear();
                 if (MapApp.areaTooltip) MapApp.areaTooltip.style.display = 'none';
                 if (MapApp.busStops) MapApp.busStops.info.close();
                 document.getElementById('measure-box').style.display = state ? 'block' : 'none';
