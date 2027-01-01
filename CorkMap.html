@@ -939,6 +939,7 @@
                         position: google.maps.ControlPosition.TOP_LEFT
                     },
                     mapTypeId: 'roadmap',
+                    styles: this.mapStyles(),
                 });
                 this.streetViewService = new StreetViewService();
                 this.panorama = new StreetViewPanorama(
@@ -1753,12 +1754,15 @@
                 this.showTileLayer(this.roads.roads, any);
                 this.showTileLayer(this.roads.labels, any && this.roadNamesVisible);
             },
+            // Google's own place icons (hotels, shops, restaurants) are always hidden, our markers and layers stay
+            mapStyles() {
+                const hide = (featureType, elementType) => ({ featureType, elementType, stylers: [{ visibility: 'off' }] });
+                return [hide('poi', 'labels'), ...(this.roadNamesVisible ? [] : [hide('road', 'labels.icon')])];
+            },
             // hides our road numbers and Google's own number signs, the lines stay
             setRoadNamesVisible(state) {
                 this.roadNamesVisible = state;
-                this.map.setOptions({
-                    styles: state ? [] : [{ featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] }]
-                });
+                this.map.setOptions({ styles: this.mapStyles() });
                 this.drawRoads();
             },
             setRoadsVisible(type, state) {
